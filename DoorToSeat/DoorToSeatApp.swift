@@ -2,16 +2,22 @@
 //  DoorToSeatApp.swift
 //  DoorToSeat
 //
-//  Created by 안강민 on 11/29/26.
-//
 
 import SwiftUI
+import UserNotifications
 
 @main
 struct DoorToSeatApp: App {
+    @State private var store = AppStore.shared
+
+    init() {
+        UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(store)
         }
     }
 }
