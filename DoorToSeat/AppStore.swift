@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Observation
 
@@ -73,6 +74,17 @@ final class AppStore {
             d.settings.initialTravelMinutes = legacy.initialTravelMinutes
             d.nextClass = nil
         }
+        // Version 2.0 could attach a trip to the next day's class; such records become plain trips.
+        let cal = Calendar.current
+        for i in d.sessions.indices {
+            if let start = d.sessions[i].classStart, let mark = d.sessions[i].leftHome ?? d.sessions[i].seated,
+               !cal.isDate(start, inSameDayAs: mark) {
+                d.sessions[i].classStart = nil
+                d.sessions[i].courseID = nil
+                d.sessions[i].plannedLeave = nil
+                if d.sessions[i].note.isEmpty { d.sessions[i].note = "Trip (no class)" }
+            }
+        }
         let defaultOrigin = d.origins.first?.id
         for i in d.sessions.indices where d.sessions[i].originID == nil {
             d.sessions[i].originID = defaultOrigin
@@ -111,30 +123,44 @@ final class AppStore {
         return data.sessions.first { $0.id == id }
     }
 
-    /// The first class of each upcoming school day, skipping days off and
-    /// days whose commute is already recorded.
-    func upcomingCommutes(from now: Date = .now, days: Int = 8) -> [Commute] {
+    /// The class each upcoming school day is commuted for, skipping days off and skipped classes.
+    /// Future days: the first class. Today: the next class that hasn't started yet —
+    /// unless the student already arrived at school today.
+    func upcomingCommutes(from now: Date = .now, days: Int = 8, in source: AppData? = nil) -> [Commute] {
+        let data = source ?? self.data
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
         var result: [Commute] = []
         for offset in 0..<days {
             guard let day = cal.date(byAdding: .day, value: offset, to: today) else { continue }
-            if data.skippedDays.contains(Fmt.dayKey(day)) { continue }
-            let weekday = cal.component(.weekday, from: day)
             let key = Fmt.dayKey(day)
-            guard let first = data.courses
-                .filter({ $0.weekday == weekday && !data.skippedClasses.contains("\(key)|\($0.id.uuidString)") })
-                .min(by: { $0.startMinute < $1.startMinute })
-            else { continue }
-            let classStart = Fmt.date(forMinute: first.startMinute, on: day)
-            if classStart <= now { continue }
-            let alreadyDone = data.sessions.contains { s in
-                s.seated != nil && s.courseID == first.id && (s.classStart.map { cal.isDate($0, inSameDayAs: day) } ?? false)
+            if data.skippedDays.contains(key) { continue }
+            // Already at school that day (seated for a class and not back home since):
+            // no more commute that day. Going home between classes starts a new commute.
+            let arrived = data.sessions.contains { s in
+                guard let seated = s.seated, s.classStart != nil, cal.isDate(seated, inSameDayAs: day) else { return false }
+                if let back = data.lastReturnHome, back > seated { return false }
+                return true
             }
-            if alreadyDone { continue }
-            result.append(Commute(courseID: first.id, title: first.title, roomID: first.roomID, classStart: classStart))
+            if arrived { continue }
+            let weekday = cal.component(.weekday, from: day)
+            let candidates = data.courses
+                .filter { $0.weekday == weekday && $0.plansCommute
+                    && !data.skippedClasses.contains("\(key)|\($0.id.uuidString)") }
+                .map { (course: $0, start: Fmt.date(forMinute: data.timeChanges["\(key)|\($0.id.uuidString)"] ?? $0.startMinute, on: day)) }
+                .filter { $0.start > now }
+                .sorted { $0.start < $1.start }
+            guard let next = candidates.first else { continue }
+            let room = data.roomChanges["\(key)|\(next.course.id.uuidString)"] ?? next.course.roomID
+            result.append(Commute(courseID: next.course.id, title: next.course.title,
+                                  roomID: room, classStart: next.start))
         }
         return result
+    }
+
+    /// The class a trip starting at `time` is for: a commute within the next 3 hours, if any.
+    func commute(forTripAt time: Date, in source: AppData? = nil) -> Commute? {
+        upcomingCommutes(from: time, in: source).first { $0.classStart.timeIntervalSince(time) <= 3 * 3600 }
     }
 
     /// A practice run in progress: a door-to-seat measurement not tied to a class.
@@ -153,6 +179,14 @@ final class AppStore {
         }
     }
 
+    /// Chooses where a trip in progress is going.
+    func setActiveRoom(_ roomID: UUID) {
+        update { d in
+            guard let id = d.activeSessionID, let i = d.sessions.firstIndex(where: { $0.id == id }) else { return }
+            d.sessions[i].roomID = roomID
+        }
+    }
+
     /// The commute in progress, or else the next one.
     var nextCommute: Commute? {
         if let s = activeSession, let start = s.classStart {
@@ -164,7 +198,7 @@ final class AppStore {
 
     func plan(for commute: Commute) -> DayPlan {
         Planner.plan(classStart: commute.classStart, roomID: commute.roomID, originID: currentOriginID,
-                     settings: data.settings, sessions: data.sessions, rooms: data.rooms)
+                     settings: data.settings, sessions: data.sessions, rooms: data.rooms, origins: data.origins)
     }
 
     var currentPlan: DayPlan? {
@@ -260,6 +294,35 @@ final class AppStore {
         update { d in if !d.skippedClasses.contains(key) { d.skippedClasses.append(key) } }
     }
 
+    /// Changes one class meeting (an exam elsewhere, a moved lecture) for that day only.
+    /// A nil room or time goes back to the timetable's.
+    func changeClass(for commute: Commute, roomID: UUID?, startMinute: Int?) {
+        guard let courseID = commute.courseID,
+              let course = data.courses.first(where: { $0.id == courseID }) else { return }
+        let key = "\(commute.dayKey)|\(courseID.uuidString)"
+        let today = Fmt.dayKey(.now)
+        let day = Calendar.current.startOfDay(for: commute.classStart)
+        update { d in
+            d.roomChanges = d.roomChanges.filter { String($0.key.prefix(10)) >= today }
+            d.timeChanges = d.timeChanges.filter { String($0.key.prefix(10)) >= today }
+            d.roomChanges[key] = (roomID == course.roomID) ? nil : roomID
+            d.timeChanges[key] = (startMinute == course.startMinute) ? nil : startMinute
+            // A trip already heading to this class follows the change.
+            if let id = d.activeSessionID, let i = d.sessions.firstIndex(where: { $0.id == id }),
+               d.sessions[i].courseID == courseID, d.sessions[i].seated == nil,
+               let start = d.sessions[i].classStart, Fmt.dayKey(start) == commute.dayKey {
+                d.sessions[i].roomID = roomID ?? course.roomID
+                d.sessions[i].classStart = Fmt.date(forMinute: startMinute ?? course.startMinute, on: day)
+            }
+        }
+    }
+
+    func isChanged(_ commute: Commute) -> Bool {
+        guard let courseID = commute.courseID else { return false }
+        let key = "\(commute.dayKey)|\(courseID.uuidString)"
+        return data.roomChanges[key] != nil || data.timeChanges[key] != nil
+    }
+
     func clearSkippedDays() {
         update { d in
             d.skippedDays.removeAll()
@@ -276,17 +339,24 @@ final class AppStore {
         var session: CommuteSession
         if let id = d.activeSessionID, let existing = d.sessions.first(where: { $0.id == id }) {
             session = existing
-        } else {
-            guard let commute = nextCommute else { return "Add your timetable first." }
+        } else if let commute = self.commute(forTripAt: date) {
             // A commute keeps its class, room and starting place even if the timetable changes later.
             session = CommuteSession(courseID: commute.courseID, originID: currentOriginID,
                                      roomID: commute.roomID, classStart: commute.classStart,
-                                     plannedLeave: currentPlan?.leave)
+                                     plannedLeave: plan(for: commute).leave)
+        } else {
+            // No class in the next 3 hours: a trip. Its room is set on arrival or chosen on Today.
+            session = CommuteSession(originID: currentOriginID, roomID: UUID(), note: "Trip (no class)")
         }
-        if let already = session.time(step) {
+        if step == .seated, session.autoSeated {
+            // Arrival was detected automatically; the tap gives the real seat time.
+            session.seated = date
+            session.autoSeated = false
+        } else if let already = session.time(step) {
             return "\(step.title) was already recorded at \(Fmt.clock(already)). You can edit it in Records."
+        } else {
+            session.set(step, date)
         }
-        session.set(step, date)
         if let problem = session.orderProblem { return problem }
 
         if let i = d.sessions.firstIndex(where: { $0.id == session.id }) {
@@ -297,6 +367,11 @@ final class AppStore {
         d.activeSessionID = (step == .seated) ? nil : session.id
         data = d
         rescheduleNotifications()
+        if step == .leftHome, !isSampleMode {
+            notifyDeparture(session)
+            TripTracker.shared.startIfNeeded()
+        }
+        if step == .seated, !isSampleMode { fillWalkingData() }
         return nil
     }
 
@@ -400,6 +475,336 @@ final class AppStore {
             ].joined(separator: ","))
         }
         return lines.joined(separator: "\n")
+    }
+
+    // MARK: Locations
+
+    /// Rooms grouped by building: one location per building.
+    struct BuildingGroup: Identifiable {
+        let id: String
+        let name: String
+        let roomIDs: [UUID]
+        let coordinate: CLLocationCoordinate2D?
+    }
+
+    static func buildingKey(_ room: Room) -> String {
+        let b = room.building.filter { !$0.isWhitespace }.lowercased()
+        return b.isEmpty ? "room-\(room.id.uuidString)" : b
+    }
+
+    var buildingGroups: [BuildingGroup] {
+        var order: [String] = []
+        var rooms: [String: [Room]] = [:]
+        for room in data.rooms {
+            let key = AppStore.buildingKey(room)
+            if rooms[key] == nil { order.append(key) }
+            rooms[key, default: []].append(room)
+        }
+        return order.map { key in
+            let list = rooms[key] ?? []
+            let located = list.first { $0.latitude != nil && $0.longitude != nil }
+            let name = list.first.map { $0.building.isEmpty ? $0.displayName : $0.building } ?? key
+            return BuildingGroup(id: key, name: name, roomIDs: list.map(\.id),
+                                 coordinate: located.map { CLLocationCoordinate2D(latitude: $0.latitude!, longitude: $0.longitude!) })
+        }
+    }
+
+    func buildingGroup(ofRoom roomID: UUID?) -> BuildingGroup? {
+        guard let room = room(roomID) else { return nil }
+        let key = AppStore.buildingKey(room)
+        return buildingGroups.first { $0.id == key }
+    }
+
+    func setOriginLocation(_ id: UUID, _ coordinate: CLLocationCoordinate2D) {
+        update { d in
+            guard let i = d.origins.firstIndex(where: { $0.id == id }) else { return }
+            d.origins[i].latitude = coordinate.latitude
+            d.origins[i].longitude = coordinate.longitude
+        }
+        LocationMonitor.shared.refresh()
+    }
+
+    func setBuildingLocation(_ groupID: String, _ coordinate: CLLocationCoordinate2D) {
+        update { d in
+            for i in d.rooms.indices where AppStore.buildingKey(d.rooms[i]) == groupID {
+                d.rooms[i].latitude = coordinate.latitude
+                d.rooms[i].longitude = coordinate.longitude
+            }
+        }
+        LocationMonitor.shared.refresh()
+    }
+
+    /// Regions to watch (real data only): each place you leave from and each class building.
+    /// The ID includes the coordinate, so moving a pin replaces the region.
+    func regionConditions() -> [String: (center: CLLocationCoordinate2D, radius: Double)] {
+        var result: [String: (center: CLLocationCoordinate2D, radius: Double)] = [:]
+        guard real.settings.autoTracking else { return result }
+        func tag(_ lat: Double, _ lon: Double) -> String { String(format: "%.5f|%.5f", lat, lon) }
+        for origin in real.origins {
+            guard let lat = origin.latitude, let lon = origin.longitude else { continue }
+            result["o|\(origin.id.uuidString)|\(tag(lat, lon))"] =
+                (CLLocationCoordinate2D(latitude: lat, longitude: lon), LocationMonitor.radius)
+        }
+        var seen = Set<String>()
+        for room in real.rooms {
+            guard let lat = room.latitude, let lon = room.longitude,
+                  seen.insert(AppStore.buildingKey(room)).inserted else { continue }
+            result["b|\(room.id.uuidString)|\(tag(lat, lon))|r\(Int(LocationMonitor.buildingRadius))"] =
+                (CLLocationCoordinate2D(latitude: lat, longitude: lon), LocationMonitor.buildingRadius)
+        }
+        return result
+    }
+
+    /// Minutes it takes to walk across the region edge (the event fires at the edge, not the door).
+    private var edgeMinutes: Double { LocationMonitor.radius / Planner.walkingMetersPerMinute }
+
+    /// Applies a change to real data (automatic tracking never writes sample data).
+    private func updateReal(_ change: (inout AppData) -> Void) {
+        var d = real
+        change(&d)
+        real = d
+        save()
+        rescheduleNotifications()
+    }
+
+    /// Recent tracking events, newest first, to see what automatic tracking noticed.
+    private(set) var trackingLog: [String] = UserDefaults.standard.stringArray(forKey: "trackingLog") ?? []
+
+    func log(_ line: String, at date: Date = .now) {
+        let entry = "\(date.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())) · \(line)"
+        trackingLog = Array(([entry] + trackingLog).prefix(60))
+        UserDefaults.standard.set(trackingLog, forKey: "trackingLog")
+    }
+
+    private func regionName(_ kind: String, _ id: UUID) -> String {
+        kind == "o" ? originName(id) : (real.rooms.first { $0.id == id }.map { $0.building.isEmpty ? $0.displayName : $0.building } ?? "building")
+    }
+
+    /// Called for each region event, also when iOS wakes the app in the background.
+    func handleRegionEvent(identifier: String, inside: Bool, at date: Date) {
+        let parts = identifier.split(separator: "|").map(String.init)
+        guard parts.count >= 2, let id = UUID(uuidString: parts[1]) else { return }
+        log("\(inside ? "Entered" : "Left") \(regionName(parts[0], id))", at: date)
+        guard real.settings.autoTracking else { return }
+        finishStaleTrips(now: date)
+        switch (parts[0], inside) {
+        case ("o", false): leftOrigin(id, at: date.addingTimeInterval(-edgeMinutes * 60))
+        case ("o", true): returnedHome(id)
+        case ("b", true):
+            arrivedAtBuilding(roomID: id,
+                              at: date.addingTimeInterval(LocationMonitor.buildingRadius / Planner.walkingMetersPerMinute * 60))
+        default: break
+        }
+    }
+
+    private func leftOrigin(_ originID: UUID, at time: Date) {
+        updateReal { d in
+            if let id = d.activeSessionID, let i = d.sessions.firstIndex(where: { $0.id == id }) {
+                // Already started by hand (e.g. "Start getting ready"): fill in the leave time.
+                if d.sessions[i].leftHome == nil {
+                    d.sessions[i].leftHome = time
+                    d.sessions[i].originID = originID
+                    d.sessions[i].autoDetected = true
+                }
+                return
+            }
+            // A class soon (within 3 hours): this is that commute. Otherwise just a trip.
+            let commute = self.commute(forTripAt: time, in: d)
+            var session = CommuteSession(courseID: commute?.courseID, originID: originID,
+                                         roomID: commute?.roomID ?? UUID(), classStart: commute?.classStart,
+                                         leftHome: time, note: commute == nil ? "Trip (no class)" : "")
+            if let commute {
+                session.plannedLeave = Planner.plan(classStart: commute.classStart, roomID: commute.roomID,
+                                                    originID: originID, settings: d.settings, sessions: d.sessions,
+                                                    rooms: d.rooms, origins: d.origins).leave
+            }
+            session.autoDetected = true
+            d.sessions.append(session)
+            d.activeSessionID = session.id
+            d.currentOriginID = originID
+        }
+        if let active = activeSession, active.leftHome == time {
+            log(active.classStart == nil ? "Trip started (no class within 3 h)" : "Commute started for \(courseTitle(active.courseID) ?? "class")")
+            notifyDeparture(active)
+            TripTracker.shared.startIfNeeded()
+        }
+    }
+
+    /// Came back home without an arrival being detected. Short outings (under 10 minutes) are
+    /// dropped; longer ones are kept as incomplete trips so the seat time can be added later.
+    private func returnedHome(_ originID: UUID) {
+        updateReal { d in d.lastReturnHome = Date() }
+        updateReal { d in
+            guard let id = d.activeSessionID, let i = d.sessions.firstIndex(where: { $0.id == id }),
+                  d.sessions[i].autoDetected, d.sessions[i].originID == originID,
+                  d.sessions[i].entrance == nil, d.sessions[i].seated == nil else { return }
+            d.activeSessionID = nil
+            if let left = d.sessions[i].leftHome, Date().timeIntervalSince(left) < 10 * 60 {
+                d.sessions.remove(at: i)
+            } else {
+                d.sessions[i].note = AppStore.noArrivalNote
+            }
+        }
+    }
+
+    static let noArrivalNote = "No arrival detected — add the seat time"
+
+    /// The real trip in progress that has left but not yet arrived.
+    var tripAwaitingArrival: CommuteSession? {
+        guard let id = real.activeSessionID, let s = real.sessions.first(where: { $0.id == id }),
+              s.leftHome != nil, s.entrance == nil, s.seated == nil else { return nil }
+        return s
+    }
+
+    /// A room in the class building nearest to `coordinate`, if within `meters` of its pin.
+    func building(near coordinate: CLLocationCoordinate2D, within meters: Double) -> UUID? {
+        let here = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        var best: (id: UUID, distance: Double)?
+        for room in real.rooms {
+            guard let lat = room.latitude, let lon = room.longitude else { continue }
+            let d = here.distance(from: CLLocation(latitude: lat, longitude: lon))
+            if d <= meters, d < (best?.distance ?? .infinity) { best = (room.id, d) }
+        }
+        return best?.id
+    }
+
+    func arrivedByGPS(roomID: UUID, at time: Date) {
+        log("Near \(regionName("b", roomID)) (GPS)", at: time)
+        arrivedAtBuilding(roomID: roomID, at: time)
+    }
+
+
+    private func arrivedAtBuilding(roomID representative: UUID, at time: Date) {
+        updateReal { d in
+            guard let id = d.activeSessionID, let i = d.sessions.firstIndex(where: { $0.id == id }),
+                  let left = d.sessions[i].leftHome, d.sessions[i].entrance == nil, d.sessions[i].seated == nil,
+                  time > left, time.timeIntervalSince(left) < 2 * 3600,
+                  let rep = d.rooms.first(where: { $0.id == representative }) else { return }
+            let key = AppStore.buildingKey(rep)
+            let roomsHere = d.rooms.filter { AppStore.buildingKey($0) == key }.map(\.id)
+            if !roomsHere.contains(d.sessions[i].roomID) {
+                // Went to a different building than planned (or a trip with no class): use this building.
+                d.sessions[i].roomID = representative
+            }
+            d.sessions[i].entrance = time
+            d.sessions[i].seated = time.addingTimeInterval(Double(d.settings.insideMinutes) * 60)
+            d.sessions[i].autoSeated = true
+            d.sessions[i].autoDetected = true
+        }
+        if activeSession?.entrance == time { log("Arrival recorded") }
+    }
+
+    /// Closes trips that are done: an estimated seat time 20 minutes old, or a trip with no
+    /// arrival after 2 hours (discarded — probably not a trip to class).
+    func finishStaleTrips(now: Date = .now) {
+        guard let id = real.activeSessionID, let s = real.sessions.first(where: { $0.id == id }) else { return }
+        if s.autoSeated, let seated = s.seated, now.timeIntervalSince(seated) > 20 * 60 {
+            updateReal { d in
+                d.activeSessionID = nil
+                if let i = d.sessions.firstIndex(where: { $0.id == id }) { d.sessions[i].autoSeated = false }
+            }
+            fillWalkingData()
+        } else if s.autoDetected, s.entrance == nil, let left = s.leftHome, now.timeIntervalSince(left) > 2 * 3600 {
+            // Keep it: the arrival may just have been missed (e.g. dropped off outside the region).
+            updateReal { d in
+                d.activeSessionID = nil
+                if let i = d.sessions.firstIndex(where: { $0.id == id }) { d.sessions[i].note = AppStore.noArrivalNote }
+            }
+            log("Trip closed without an arrival")
+        }
+    }
+
+    // MARK: Walking pace
+
+    /// The student's usual pace (meters per minute) from trips walked at normal pace;
+    /// 80 m/min until there are two such trips.
+    var usualPace: Double {
+        let paces = real.sessions.filter { $0.isWalk && ($0.effort == nil || $0.effort == .normal) }
+            .compactMap(\.pace).sorted()
+        guard paces.count >= 2 else { return Planner.walkingMetersPerMinute }
+        return paces[paces.count / 2]
+    }
+
+    static func classify(pace: Double, usual: Double) -> Effort {
+        let ratio = pace / usual
+        if ratio >= 1.15 { return .rushed }
+        if ratio <= 0.85 { return .relaxed }
+        return .normal
+    }
+
+    /// For finished trips from the last 7 days: fetches steps and distance, detects a bus or car
+    /// ride, and sets the effort automatically (unless the student chose it).
+    func fillWalkingData() {
+        guard Walking.isAvailable, !Walking.isDenied else { return }
+        let weekAgo = Date().addingTimeInterval(-7 * 24 * 3600)
+        let todo = real.sessions.filter { s in
+            (s.walkedMeters == nil || s.mode == nil) && !s.autoSeated && s.id != real.activeSessionID
+                && (s.leftHome.map { $0 > weekAgo } ?? false) && s.walkEnd != nil
+        }
+        guard !todo.isEmpty else { return }
+        Task {
+            for s in todo {
+                guard let start = s.leftHome, let end = s.walkEnd else { continue }
+                let walk = await Walking.query(from: start, to: end)
+                let vehicle = await Walking.vehicleMinutes(from: start, to: end)
+                updateReal { d in
+                    guard let i = d.sessions.firstIndex(where: { $0.id == s.id }) else { return }
+                    if let walk {
+                        d.sessions[i].steps = walk.steps
+                        d.sessions[i].walkedMeters = walk.meters
+                    }
+                    if let vehicle, d.sessions[i].mode == nil || d.sessions[i].modeIsAuto {
+                        d.sessions[i].mode = vehicle >= 2 ? .vehicle : .walk
+                        d.sessions[i].modeIsAuto = true
+                    }
+                    if d.sessions[i].mode == .vehicle, d.sessions[i].effortIsAuto {
+                        // Pace means nothing on a bus ride.
+                        d.sessions[i].effort = nil
+                        d.sessions[i].effortIsAuto = false
+                    }
+                }
+                guard let updated = real.sessions.first(where: { $0.id == s.id }), updated.isWalk,
+                      let pace = updated.pace else { continue }
+                let effort = AppStore.classify(pace: pace, usual: usualPace)
+                updateReal { d in
+                    guard let i = d.sessions.firstIndex(where: { $0.id == s.id }),
+                          d.sessions[i].effort == nil || d.sessions[i].effortIsAuto else { return }
+                    d.sessions[i].effort = effort
+                    d.sessions[i].effortIsAuto = true
+                }
+            }
+        }
+    }
+
+    /// The student corrects how they got there.
+    func setMode(_ mode: TravelMode?, for sessionID: UUID) {
+        update { d in
+            guard let i = d.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+            d.sessions[i].mode = mode
+            d.sessions[i].modeIsAuto = false
+            if mode == .vehicle { d.sessions[i].effort = nil }
+        }
+    }
+
+    /// The student corrects how they walked on a trip.
+    func setEffort(_ effort: Effort?, for sessionID: UUID) {
+        update { d in
+            guard let i = d.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+            d.sessions[i].effort = effort
+            d.sessions[i].effortIsAuto = false
+        }
+    }
+
+    /// Right after leaving for a class: tells the pace needed to be seated on time.
+    func notifyDeparture(_ session: CommuteSession) {
+        guard let left = session.leftHome, let start = session.classStart else { return }
+        let commute = Commute(courseID: session.courseID, title: courseTitle(session.courseID) ?? "Class",
+                              roomID: session.roomID, classStart: start)
+        let plan = Planner.plan(classStart: start, roomID: session.roomID, originID: session.originID,
+                                settings: real.settings, sessions: real.sessions, rooms: real.rooms, origins: real.origins)
+        let advice = plan.advice(leavingAt: left)
+        Notifier.notifyNow(id: "dts.depart", title: "Left \(originName(session.originID)) at \(Fmt.clock(left))",
+                           body: "\(advice.message) Seat target \(Fmt.clock(plan.seatTarget)) · \(commute.title).")
     }
 
     // MARK: Persistence

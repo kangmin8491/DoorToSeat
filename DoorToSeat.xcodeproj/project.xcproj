@@ -11,8 +11,21 @@
     ],
   },
   "files": [
-    { "kind": "folder", "path": "DoorToSeat", "target-membership": [ "DoorToSeat" ] },
     {
+      "kind": "folder",
+      "path": "DoorToSeat",
+      "target-membership": [
+        "DoorToSeat",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "DoorToSeat",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -39,6 +52,10 @@
         "DEVELOPMENT_TEAM": "LKVYG4QDVD",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "DoorToSeat/Info.plist",
+        "INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription": "Allow Always so DoorToSeat can record when you leave home and reach your class building, even when the app is closed. Locations stay on this iPhone.",
+        "INFOPLIST_KEY_NSLocationWhenInUseUsageDescription": "DoorToSeat uses your location on this iPhone to notice when you leave home and arrive at your class building.",
+        "INFOPLIST_KEY_NSMotionUsageDescription": "DoorToSeat reads the steps and distance your iPhone already counts during a trip to learn your usual walking pace. It stays on this iPhone.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents": "YES",
         "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",

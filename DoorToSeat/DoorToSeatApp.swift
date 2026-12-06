@@ -12,6 +12,10 @@ struct DoorToSeatApp: App {
 
     init() {
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
+        // Start region monitoring right away: iOS may have launched the app for a region event.
+        LocationMonitor.shared.start()
+        // A trip may be in progress (e.g. the app was relaunched in the background).
+        TripTracker.shared.startIfNeeded()
     }
 
     var body: some Scene {

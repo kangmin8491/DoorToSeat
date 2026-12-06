@@ -5,9 +5,12 @@ struct Room: Identifiable, Codable, Hashable {
     var id = UUID()
     var name: String
     var building: String
+    /// Where the building is (shared by rooms in the same building).
+    var latitude: Double?
+    var longitude: Double?
 
     var displayName: String {
-        building.isEmpty ? name : "\(building) \(name)"
+        building.isEmpty ? name : "\(building) \(name)".trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -15,6 +18,10 @@ struct Room: Identifiable, Codable, Hashable {
 struct Origin: Identifiable, Codable, Hashable {
     var id = UUID()
     var name: String
+    var latitude: Double?
+    var longitude: Double?
+
+    var hasLocation: Bool { latitude != nil && longitude != nil }
 }
 
 /// A class that repeats every week.
@@ -26,8 +33,11 @@ struct Course: Identifiable, Codable, Hashable {
     var weekday: Int
     /// Minutes after midnight, e.g. 540 = 9:00.
     var startMinute: Int
+    /// False for classes you don't commute to from home (e.g. volunteering on site).
+    var isCommute: Bool?
 
     var startText: String { Fmt.clock(minute: startMinute) }
+    var plansCommute: Bool { isCommute ?? true }
 }
 
 /// Version 1 stored a single dated class. Kept only to migrate old data.
@@ -71,9 +81,14 @@ struct PlanSettings: Codable, Hashable {
     var initialDoorMinutes = 5
     var initialTravelMinutes = 30
     var mode: PlanMode = .usual
+    /// Record leaving home and arriving at the building automatically (location, Always).
+    var autoTracking = true
+    /// Minutes from the building entrance to sitting down, used after an automatic arrival.
+    var insideMinutes = 3
 
     enum CodingKeys: String, CodingKey {
         case seatBufferMinutes, initialPrepMinutes, initialDoorMinutes, initialTravelMinutes, mode
+        case autoTracking, insideMinutes
     }
 }
 
@@ -85,6 +100,46 @@ extension PlanSettings {
         initialDoorMinutes = try c.decodeIfPresent(Int.self, forKey: .initialDoorMinutes) ?? 5
         initialTravelMinutes = try c.decodeIfPresent(Int.self, forKey: .initialTravelMinutes) ?? 30
         mode = try c.decodeIfPresent(PlanMode.self, forKey: .mode) ?? .usual
+        autoTracking = try c.decodeIfPresent(Bool.self, forKey: .autoTracking) ?? true
+        insideMinutes = try c.decodeIfPresent(Int.self, forKey: .insideMinutes) ?? 3
+    }
+}
+
+/// How fast the student walked on a trip, compared with their usual pace.
+enum Effort: String, Codable, CaseIterable, Identifiable {
+    case relaxed, normal, rushed
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .relaxed: return "Relaxed"
+        case .normal: return "Normal"
+        case .rushed: return "Rushed"
+        }
+    }
+
+    /// Converts a trip's time to what it would have taken at normal pace.
+    var normalizingFactor: Double {
+        switch self {
+        case .relaxed: return 0.9
+        case .normal: return 1.0
+        case .rushed: return 1.15
+        }
+    }
+}
+
+/// How the student got there.
+enum TravelMode: String, Codable, CaseIterable, Identifiable {
+    case walk, vehicle
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .walk: return "Walk"
+        case .vehicle: return "Bus or car"
+        }
     }
 }
 
@@ -136,10 +191,39 @@ struct CommuteSession: Identifiable, Codable, Hashable {
     /// result could affect the estimate.
     var plannedLeave: Date?
     var note: String = ""
+    /// Leaving or arriving was detected by location rather than tapped.
+    var autoDetected = false
+    /// Seated time is an estimate (arrival + inside minutes) until the student taps Seated.
+    var autoSeated = false
+    /// Walking measured by the iPhone between leaving and arriving.
+    var steps: Int?
+    var walkedMeters: Double?
+    /// Pace compared with the student's usual; set automatically or corrected by hand.
+    var effort: Effort?
+    var effortIsAuto = false
+    /// Walk or vehicle, detected from the iPhone's motion activity or chosen by hand.
+    var mode: TravelMode?
+    var modeIsAuto = false
 
     enum CodingKeys: String, CodingKey {
         case id, classID, courseID, originID, roomID, classStart
         case prepStart, ready, leftHome, entrance, seated, plannedLeave, note
+        case autoDetected, autoSeated, steps, walkedMeters, effort, effortIsAuto, mode, modeIsAuto
+    }
+
+    /// End of the outdoor walk: the building entrance if known, otherwise the seat.
+    var walkEnd: Date? { entrance ?? seated }
+
+    /// Walking pace in meters per minute, when the iPhone measured the walk.
+    var pace: Double? {
+        guard let meters = walkedMeters, meters >= 100, let left = leftHome, let end = walkEnd,
+              end.timeIntervalSince(left) > 60 else { return nil }
+        return meters / (end.timeIntervalSince(left) / 60)
+    }
+
+    /// Door-to-seat time converted to normal pace (a rushed trip counts as a bit longer).
+    var normalizedTravelSeconds: Double? {
+        travelSeconds.map { $0 * (effort ?? .normal).normalizingFactor }
     }
 
     func time(_ step: Step) -> Date? {
@@ -216,7 +300,18 @@ extension CommuteSession {
         seated = try c.decodeIfPresent(Date.self, forKey: .seated)
         plannedLeave = try c.decodeIfPresent(Date.self, forKey: .plannedLeave)
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        autoDetected = try c.decodeIfPresent(Bool.self, forKey: .autoDetected) ?? false
+        autoSeated = try c.decodeIfPresent(Bool.self, forKey: .autoSeated) ?? false
+        steps = try c.decodeIfPresent(Int.self, forKey: .steps)
+        walkedMeters = try c.decodeIfPresent(Double.self, forKey: .walkedMeters)
+        effort = try c.decodeIfPresent(Effort.self, forKey: .effort)
+        effortIsAuto = try c.decodeIfPresent(Bool.self, forKey: .effortIsAuto) ?? false
+        mode = try c.decodeIfPresent(TravelMode.self, forKey: .mode)
+        modeIsAuto = try c.decodeIfPresent(Bool.self, forKey: .modeIsAuto) ?? false
     }
+
+    /// Trips that count for walking plans (not bus or car).
+    var isWalk: Bool { mode != .vehicle }
 }
 
 /// The first class of a school day: the one the student commutes for.
@@ -246,12 +341,18 @@ struct AppData: Codable {
     var skippedDays: [String] = []
     /// Single classes the student won't attend, as "yyyy-MM-dd|courseID".
     var skippedClasses: [String] = []
+    /// One-time room changes, "yyyy-MM-dd|courseID" → room for that day only.
+    var roomChanges: [String: UUID] = [:]
+    /// One-time start-time changes (an exam at another hour), "yyyy-MM-dd|courseID" → minute of day.
+    var timeChanges: [String: Int] = [:]
+    /// When the student last came back to a place they leave from (going home between classes).
+    var lastReturnHome: Date?
     /// Version 1 data, migrated into `courses` and `settings` on load.
     var nextClass: ClassPlan?
 
     enum CodingKeys: String, CodingKey {
         case version, rooms, origins, currentOriginID, courses, settings
-        case sessions, activeSessionID, skippedDays, skippedClasses, nextClass
+        case sessions, activeSessionID, skippedDays, skippedClasses, roomChanges, timeChanges, lastReturnHome, nextClass
     }
 }
 
@@ -268,6 +369,9 @@ extension AppData {
         activeSessionID = try c.decodeIfPresent(UUID.self, forKey: .activeSessionID)
         skippedDays = try c.decodeIfPresent([String].self, forKey: .skippedDays) ?? []
         skippedClasses = try c.decodeIfPresent([String].self, forKey: .skippedClasses) ?? []
+        roomChanges = try c.decodeIfPresent([String: UUID].self, forKey: .roomChanges) ?? [:]
+        timeChanges = try c.decodeIfPresent([String: Int].self, forKey: .timeChanges) ?? [:]
+        lastReturnHome = try c.decodeIfPresent(Date.self, forKey: .lastReturnHome)
         nextClass = try c.decodeIfPresent(ClassPlan.self, forKey: .nextClass)
     }
 }

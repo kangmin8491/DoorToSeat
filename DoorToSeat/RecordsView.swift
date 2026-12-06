@@ -53,6 +53,24 @@ private struct RecordRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(Fmt.day(session.referenceDate)).font(.headline)
+                if session.mode == .vehicle {
+                    Label("Bus/Car", systemImage: "bus")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.purple)
+                }
+                if let effort = session.effort {
+                    Text(effort.title)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background((effort == .rushed ? Color.red : effort == .relaxed ? Color.green : Color.gray).opacity(0.15),
+                                    in: Capsule())
+                }
+                if session.autoDetected {
+                    Label("Auto", systemImage: "location.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption2)
+                        .foregroundStyle(.blue)
+                }
                 if inProgress {
                     Text("In progress")
                         .font(.caption.bold())
@@ -61,7 +79,7 @@ private struct RecordRow: View {
                 }
             }
             Text(route).font(.subheadline).foregroundStyle(.secondary)
-            Text("Getting ready \(Fmt.minutes(session.prepSeconds)) · Out the door \(Fmt.minutes(session.doorSeconds)) · Door to seat \(Fmt.minutes(session.travelSeconds))")
+            Text("Getting ready \(Fmt.minutes(session.prepSeconds)) · Out the door \(Fmt.minutes(session.doorSeconds)) · Door to seat \(Fmt.minutes(session.travelSeconds))\(session.autoSeated ? " (seat time estimated)" : "")")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if !session.note.isEmpty {
@@ -139,6 +157,35 @@ struct RecordEditView: View {
                     LabeledContent("Seated vs target",
                                    value: late > 0.5 ? "\(Int(late.rounded())) min late" : "on time")
                 }
+            }
+
+            Section {
+                Picker("How you got there", selection: Binding(
+                    get: { draft.mode },
+                    set: { draft.mode = $0; draft.modeIsAuto = false; if $0 == .vehicle { draft.effort = nil } })) {
+                    Text("Not set").tag(TravelMode?.none)
+                    ForEach(TravelMode.allCases) { mode in
+                        Text(mode.title).tag(Optional(mode))
+                    }
+                }
+                Picker("How you walked", selection: Binding(
+                    get: { draft.effort },
+                    set: { draft.effort = $0; draft.effortIsAuto = false })) {
+                    Text("Not set").tag(Effort?.none)
+                    ForEach(Effort.allCases) { effort in
+                        Text(effort.title).tag(Optional(effort))
+                    }
+                }
+                if let steps = draft.steps, let meters = draft.walkedMeters {
+                    LabeledContent("Walked", value: "\(steps) steps · \(String(format: "%.2f", meters / 1000)) km")
+                }
+                if let pace = draft.pace {
+                    LabeledContent("Pace", value: "\(Int(pace)) m/min (usual \(Int(store.usualPace)))")
+                }
+            } header: {
+                Text("Walking")
+            } footer: {
+                Text("Set automatically from your iPhone's motion data; change it if it's wrong. Bus or car trips are left out of walking plans. Rushed walks are counted as if walked at your usual pace.")
             }
 
             Section("Note") {

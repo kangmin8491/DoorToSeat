@@ -15,13 +15,19 @@ struct ClassEditView: View {
     @State private var newBuilding = ""
     @State private var newRoom = ""
     @State private var confirmDelete = false
+    @State private var isCommute = true
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Class") {
+                Section {
                     TextField("Class name", text: $title)
                     DatePicker("Starts at", selection: $start, displayedComponents: .hourAndMinute)
+                    Toggle("I commute to this class", isOn: $isCommute)
+                } header: {
+                    Text("Class")
+                } footer: {
+                    Text("Turn off for classes you don't go to from home (e.g. on-site volunteering). They stay in your timetable but get no plan or reminders.")
                 }
 
                 Section {
@@ -95,6 +101,7 @@ struct ClassEditView: View {
             weekdays = [course.weekday]
             start = Fmt.date(forMinute: course.startMinute)
             roomChoice = course.roomID
+            isCommute = course.plansCommute
         } else {
             roomChoice = store.data.rooms.first?.id
         }
@@ -111,11 +118,13 @@ struct ClassEditView: View {
             updated.weekday = keep
             updated.startMinute = minute
             updated.roomID = roomID
+            updated.isCommute = isCommute
             result.append(updated)
             days.removeAll { $0 == keep }
         }
         for day in days {
-            result.append(Course(title: trimmed(title), roomID: roomID, weekday: day, startMinute: minute))
+            result.append(Course(title: trimmed(title), roomID: roomID, weekday: day, startMinute: minute,
+                                 isCommute: isCommute))
         }
         store.saveCourses(result)
         Task {

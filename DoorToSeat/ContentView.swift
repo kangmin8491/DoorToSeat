@@ -31,7 +31,12 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { store.rescheduleNotifications() }
+            if phase == .active {
+                store.finishStaleTrips()
+                store.fillWalkingData()
+                TripTracker.shared.startIfNeeded()
+                store.rescheduleNotifications()
+            }
         }
     }
 }

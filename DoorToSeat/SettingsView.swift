@@ -3,13 +3,30 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var testScheduled = false
+    @State private var picking: LocationTarget?
+    private let auth = LocationAuth.shared
 
     var body: some View {
         NavigationStack {
             Form {
+                trackingSection
                 placesSection
+                buildingsSection
                 planSection
                 estimatesSection
+
+                Section {
+                    DisclosureGroup("Tracking log (\(store.trackingLog.count))") {
+                        if store.trackingLog.isEmpty {
+                            Text("Nothing yet.").foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(store.trackingLog.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption.monospaced())
+                        }
+                    }
+                } footer: {
+                    Text("What automatic tracking noticed: leaving and entering your places and buildings.")
+                }
 
                 if !store.data.skippedDays.isEmpty || !store.data.skippedClasses.isEmpty {
                     Section {
@@ -63,11 +80,70 @@ struct SettingsView: View {
                 }
 
                 Section("Privacy") {
-                    Text("Records and timetable screenshots stay on this iPhone. DoorToSeat does not use your location, an account, or a server.")
+                    Text("Records, locations and timetable screenshots stay on this iPhone. DoorToSeat uses no account and no server.")
                         .font(.footnote)
                 }
             }
             .navigationTitle("Settings")
+            .locationPicker($picking, store: store)
+        }
+    }
+
+    private var trackingSection: some View {
+        Section {
+            Toggle("Record automatically", isOn: Binding(
+                get: { store.data.settings.autoTracking },
+                set: { on in
+                    store.updateSettings { $0.autoTracking = on }
+                    LocationMonitor.shared.refresh()
+                }))
+            LabeledContent("Location", value: auth.isAlways ? "Always" : "Not Always")
+            if !auth.isAlways {
+                Button("Allow location — Always") { auth.request() }
+                Button("Open iPhone Settings") { auth.openSettings() }
+            }
+            LabeledContent("Walking data", value: Walking.isAuthorized ? "On" : (Walking.isDenied ? "Off" : "Not asked yet"))
+            if !Walking.isAuthorized {
+                Button("Allow Motion & Fitness") {
+                    if Walking.isDenied {
+                        auth.openSettings()
+                    } else {
+                        Task {
+                            _ = await Walking.query(from: Date().addingTimeInterval(-3600), to: .now)
+                            store.fillWalkingData()
+                        }
+                    }
+                }
+            }
+            Stepper("Entrance → seat: \(store.data.settings.insideMinutes) min",
+                    value: Binding(get: { store.data.settings.insideMinutes },
+                                   set: { v in store.updateSettings { $0.insideMinutes = v } }),
+                    in: 0...15)
+        } header: {
+            Text("Automatic tracking")
+        } footer: {
+            Text("\(auth.statusText). DoorToSeat notices when you leave a place below and when you reach a class building, and records the trip by itself — evening walks count too. Steps from your iPhone show whether you walked at your usual pace or rushed. The seat time is the arrival plus the entrance-to-seat minutes; tap Seated to correct it. Locations stay on this iPhone.")
+        }
+    }
+
+    private var buildingsSection: some View {
+        Section {
+            ForEach(store.buildingGroups) { group in
+                Button {
+                    picking = .building(group.id)
+                } label: {
+                    HStack {
+                        Text(group.name).foregroundStyle(.primary)
+                        Spacer()
+                        Text(group.coordinate == nil ? "Set on map" : "Location set")
+                            .foregroundStyle(group.coordinate == nil ? Color.accentColor : Color.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("Class buildings")
+        } footer: {
+            Text("Tap a building to set where it is. Rooms in the same building share one location.")
         }
     }
 
@@ -86,9 +162,11 @@ struct SettingsView: View {
                     TextField("Place name", text: Binding(
                         get: { origin.name },
                         set: { store.renameOrigin(origin.id, to: $0) }))
-                    if origin.id == store.currentOriginID {
-                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                    Button(origin.hasLocation ? "Location set" : "Set on map") {
+                        picking = .origin(origin.id)
                     }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(origin.hasLocation ? Color.secondary : Color.accentColor)
                 }
             }
             .onDelete { offsets in
@@ -99,7 +177,7 @@ struct SettingsView: View {
         } header: {
             Text("Places you leave from")
         } footer: {
-            Text("Dorm, studio, family home… Door-to-seat records are kept per place. Choose today's place on the Today tab.")
+            Text("Dorm, studio, family home… Set each one on the map so leaving it is recorded automatically. Door-to-seat records are kept per place.")
         }
     }
 

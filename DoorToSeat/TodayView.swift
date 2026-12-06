@@ -6,18 +6,17 @@ struct TodayView: View {
     @State private var showingImport = false
     @State private var showingAddClass = false
     @State private var showingPractice = false
+    @State private var picking: LocationTarget?
+    @State private var showManual = false
+    @State private var roomChange: Commute?
+    private let auth = LocationAuth.shared
 
     var body: some View {
         NavigationStack {
             Group {
-                if store.activePractice != nil {
-                    ContentUnavailableView {
-                        Label("Practice run in progress", systemImage: "figure.walk")
-                    } description: {
-                        Text("You're measuring a route. Tap Seated when you sit down.")
-                    } actions: {
-                        Button("Open practice run") { showingPractice = true }
-                            .buttonStyle(.borderedProminent)
+                if let trip = store.activePractice {
+                    List {
+                        tripSection(trip)
                     }
                 } else if store.data.courses.isEmpty && store.activeSession == nil {
                     ContentUnavailableView {
@@ -34,10 +33,17 @@ struct TodayView: View {
                     SwiftUI.TimelineView(.periodic(from: .now, by: 30)) { context in
                         List {
                             headline(commute: commute, plan: plan, now: context.date)
-                            quickSection
+                            setupSection(commute: commute)
+                            statusSection(plan: plan)
                             startSection
                             timeline(commute: commute, plan: plan)
-                            recordSection
+                            Section {
+                                DisclosureGroup("Mark moments by hand", isExpanded: $showManual) {
+                                    recordRows
+                                }
+                            } footer: {
+                                Text("Getting ready, or fixing a trip that wasn't detected.")
+                            }
                             if store.activeSession == nil {
                                 Section {
                                     Button("Not going to \(commute.title) on \(Fmt.day(commute.classStart))") {
@@ -46,8 +52,13 @@ struct TodayView: View {
                                     Button("No commute on \(Fmt.day(commute.classStart))") {
                                         store.skip(dayKey: commute.dayKey)
                                     }
+                                    if commute.courseID != nil {
+                                        Button("Exam or change on \(Fmt.day(commute.classStart))…") {
+                                            roomChange = commute
+                                        }
+                                    }
                                 } footer: {
-                                    Text("Skipping a class makes your next class that day the one you commute for.")
+                                    Text("Skipping a class makes your next class that day the one you commute for. A change (exam room or time) counts for that day only.")
                                 }
                                 .font(.footnote)
                             }
@@ -62,6 +73,15 @@ struct TodayView: View {
             .sheet(isPresented: $showingImport) { TimetableImportView() }
             .sheet(isPresented: $showingAddClass) { ClassEditView(course: nil) }
             .sheet(isPresented: $showingPractice) { PracticeRunView() }
+            .sheet(item: $roomChange) { commute in
+                RoomChangeView(commute: commute) { roomID in
+                    // A building with no location yet: ask where it is, so arrival can be detected.
+                    if let group = store.buildingGroup(ofRoom: roomID), group.coordinate == nil {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { picking = .building(group.id) }
+                    }
+                }
+            }
+            .locationPicker($picking, store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -118,38 +138,120 @@ struct TodayView: View {
         }
     }
 
-    // MARK: Quick record
+    // MARK: Setup for automatic tracking
 
-    /// The two taps that matter most, big enough to hit while walking.
-    private var quickSection: some View {
-        let active = store.activeSession
-        return Section {
-            HStack(spacing: 12) {
-                quickButton(.leftHome, label: "Leave home", recorded: active?.leftHome)
-                quickButton(.seated, label: "Seated", recorded: active?.seated)
+    /// Shows only what is still missing for automatic tracking.
+    @ViewBuilder
+    private func setupSection(commute: Commute) -> some View {
+        let originID = store.currentOriginID
+        let origin = store.data.origins.first { $0.id == originID }
+        let group = store.buildingGroup(ofRoom: commute.roomID)
+        let needsOrigin = origin.map { !$0.hasLocation } ?? false
+        let needsBuilding = group.map { $0.coordinate == nil } ?? false
+        if store.data.settings.autoTracking && !store.isSampleMode && (needsOrigin || needsBuilding || !auth.isAlways) {
+            Section {
+                if needsOrigin, let origin {
+                    Button("Set where \(origin.name) is", systemImage: "house") { picking = .origin(origin.id) }
+                }
+                if needsBuilding, let group {
+                    Button("Set where \(group.name) is", systemImage: "building.2") { picking = .building(group.id) }
+                }
+                if !auth.isAlways {
+                    Button("Allow location — Always", systemImage: "location") { auth.request() }
+                }
+            } header: {
+                Text("Turn on automatic tracking")
+            } footer: {
+                Text("Then you don't need to tap anything: leaving home and reaching the building are recorded by themselves.")
             }
-            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-        } footer: {
-            Text("No class right now? Use the stopwatch button to measure your route any time — evening walks count too. Tip: say “I'm leaving with DoorToSeat” to Siri, or set Back Tap.")
         }
     }
 
-    private func quickButton(_ step: Step, label: String, recorded: Date?) -> some View {
-        Button {
-            message = store.record(step)
-        } label: {
-            VStack(spacing: 6) {
-                Image(systemName: step.symbol).font(.title)
-                Text(label).font(.headline)
-                Text(recorded.map { Fmt.clock($0) } ?? "Tap now")
-                    .font(.caption)
-                    .opacity(0.85)
+    // MARK: Status
+
+    /// One clear status and one button for the current moment.
+    private func statusSection(plan: DayPlan) -> some View {
+        let active = store.activeSession
+        let auto = store.data.settings.autoTracking && auth.isAlways && !store.isSampleMode
+        return Section {
+            if let active, let seated = active.seated, active.autoSeated {
+                status(icon: "building.2.fill", tint: .green,
+                       title: "Arrived \(active.entrance.map { Fmt.clock($0) } ?? "")",
+                       detail: "Seated about \(Fmt.clock(seated)) (estimated). Tap when you actually sit down.")
+                bigButton("I'm seated", icon: "chair", tint: .green) { message = store.record(.seated) }
+            } else if let active, let left = active.leftHome {
+                let advice = plan.advice(leavingAt: left)
+                status(icon: advice.symbol, tint: adviceTint(advice),
+                       title: "On your way · left \(Fmt.clock(left))\(active.autoDetected ? " (auto)" : "")",
+                       detail: advice.message + (auto ? " Arrival is recorded at the building." : " Tap when you sit down."))
+                bigButton("I'm seated", icon: "chair", tint: .green) { message = store.record(.seated) }
+            } else if Date() > plan.leave {
+                let advice = plan.advice(leavingAt: .now)
+                status(icon: advice.symbol, tint: adviceTint(advice),
+                       title: "Leave now — \(Int(Date().timeIntervalSince(plan.leave) / 60) + 1) min past your leave time",
+                       detail: advice.message)
+                bigButton(auto ? "Leaving now (by hand)" : "Leave home now", icon: "door.left.hand.open",
+                          tint: auto ? .gray : .accentColor) { message = store.record(.leftHome) }
+            } else {
+                status(icon: auto ? "location.fill" : "hand.tap", tint: auto ? .blue : .orange,
+                       title: auto ? "Automatic tracking is on" : "Tap when you leave",
+                       detail: auto ? "Just leave at \(Fmt.clock(plan.leave)). Leaving home is recorded by itself."
+                                    : "Leave at \(Fmt.clock(plan.leave)), then tap Seated in class.")
+                bigButton(auto ? "Leaving now (by hand)" : "Leave home now", icon: "door.left.hand.open",
+                          tint: auto ? .gray : .accentColor) { message = store.record(.leftHome) }
             }
-            .frame(maxWidth: .infinity, minHeight: 96)
+        }
+    }
+
+    private func adviceTint(_ advice: EffortAdvice) -> Color {
+        switch advice.level {
+        case .relaxed, .normal: return .green
+        case .brisk: return .orange
+        case .hurry, .late: return .red
+        }
+    }
+
+    private func status(icon: String, tint: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.title2).foregroundStyle(tint).frame(width: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func bigButton(_ title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
         }
         .buttonStyle(.borderedProminent)
-        .tint(step == .leftHome ? Color.accentColor : Color.green)
-        .disabled(recorded != nil)
+        .tint(tint)
+    }
+
+    /// A trip with no class (an evening walk, a practice run) in progress.
+    private func tripSection(_ trip: CommuteSession) -> some View {
+        Section {
+            status(icon: "figure.walk", tint: .blue,
+                   title: "Trip from \(store.originName(trip.originID))",
+                   detail: trip.entrance.map { "Arrived \(Fmt.clock($0)) · \(store.roomName(trip.roomID))" }
+                       ?? "Left \(trip.leftHome.map { Fmt.clock($0) } ?? "–"). Measuring until you reach a class building.")
+            Picker("Going to", selection: Binding(
+                get: { store.room(trip.roomID) == nil ? nil : Optional(trip.roomID) },
+                set: { if let id = $0 { store.setActiveRoom(id) } })) {
+                Text("Choose a room").tag(UUID?.none)
+                ForEach(store.data.rooms) { room in
+                    Text(room.displayName).tag(Optional(room.id))
+                }
+            }
+            bigButton("I'm seated", icon: "chair", tint: .green) { message = store.record(.seated) }
+            Button("Not a trip to class — discard", role: .destructive) { store.discardActive() }
+        } footer: {
+            Text("Trips without a class still teach DoorToSeat how long your route takes.")
+        }
     }
 
     // MARK: Starting place and plan mode
@@ -187,7 +289,7 @@ struct TodayView: View {
             row("Ready", plan.ready, plan,
                 detail: "Ready → out the door ~\(plan.door.minutes) min · \(plan.door.basis)")
             row("Leave \(origin)", plan.leave, plan,
-                detail: "Door to seat ~\(plan.travel.minutes) min · \(plan.travel.basis)",
+                detail: "Door to seat ~\(plan.travel.minutes) min · \(plan.travel.basis) · hurrying ~\(plan.fastestTravelMinutes) min",
                 highlight: true)
             row("Seated", plan.seatTarget, plan,
                 detail: "\(plan.bufferMinutes) min before class")
@@ -216,42 +318,37 @@ struct TodayView: View {
 
     // MARK: Recording
 
-    private var recordSection: some View {
+    @ViewBuilder
+    private var recordRows: some View {
         let active = store.activeSession
-        return Section {
-            ForEach(Step.allCases) { step in
-                let recorded = active?.time(step)
-                let isNext = recorded == nil && step == store.nextStep
-                Button {
-                    message = store.record(step)
-                } label: {
-                    HStack {
-                        Image(systemName: step.symbol)
-                        Text(step == .entrance ? "Building entrance (optional)" : step.title)
-                        Spacer()
-                        if let recorded {
-                            Text(Fmt.clock(recorded)).monospacedDigit()
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: step == .entrance ? 28 : 40)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(isNext ? Color.accentColor : Color.gray.opacity(step == .entrance ? 0.35 : 0.55))
-                .disabled(recorded != nil)
-            }
-            if let active, !active.isEmpty {
+        ForEach(Step.allCases) { step in
+            let recorded = active?.time(step)
+            let isNext = recorded == nil && step == store.nextStep
+            Button {
+                message = store.record(step)
+            } label: {
                 HStack {
-                    Button("Undo last") { store.undoLast() }
+                    Image(systemName: step.symbol)
+                    Text(step == .entrance ? "Building entrance (optional)" : step.title)
                     Spacer()
-                    Button("Discard", role: .destructive) { store.discardActive() }
+                    if let recorded {
+                        Text(Fmt.clock(recorded)).monospacedDigit()
+                        Image(systemName: "checkmark")
+                    }
                 }
-                .buttonStyle(.borderless)
+                .frame(maxWidth: .infinity, minHeight: 36)
             }
-        } header: {
-            Text("Record this commute")
-        } footer: {
-            Text("Tap each moment as it happens. You can skip getting ready and start from Leave home. Fix mistakes in Records.")
+            .buttonStyle(.bordered)
+            .tint(isNext ? Color.accentColor : Color.gray)
+            .disabled(recorded != nil && !(step == .seated && (active?.autoSeated ?? false)))
+        }
+        if let active, !active.isEmpty {
+            HStack {
+                Button("Undo last") { store.undoLast() }
+                Spacer()
+                Button("Discard", role: .destructive) { store.discardActive() }
+            }
+            .buttonStyle(.borderless)
         }
     }
 }

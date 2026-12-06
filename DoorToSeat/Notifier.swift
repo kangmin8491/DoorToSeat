@@ -47,7 +47,7 @@ enum Notifier {
         let center = UNUserNotificationCenter.current()
         Task {
             let pending = await center.pendingNotificationRequests()
-            let old = pending.map(\.identifier).filter { $0.hasPrefix("dts.") && $0 != testID }
+            let old = pending.map(\.identifier).filter { $0.hasPrefix(prefix) || ["dts.prepStart", "dts.ready", "dts.leave"].contains($0) }
             center.removePendingNotificationRequests(withIdentifiers: old)
             for r in scheduled {
                 try? await center.add(r)
@@ -64,6 +64,17 @@ enum Notifier {
         let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         return UNNotificationRequest(identifier: id, content: content,
                                      trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
+    }
+
+    /// Shows a notification right away (e.g. the pace advice when leaving).
+    static func notifyNow(id: String, title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: id, content: content,
+                                            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
+        Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 
     /// For the at-home test: a notification one minute from now.

@@ -26,7 +26,7 @@ struct TimetableView: View {
                                 Button {
                                     editing = course
                                 } label: {
-                                    row(course, isCommute: course.id == list.first?.id)
+                                    row(course, isCommute: course.id == list.first(where: { $0.plansCommute })?.id)
                                 }
                                 .foregroundStyle(.primary)
                             }
@@ -84,7 +84,9 @@ struct TimetableView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if isCommute {
+            if !course.plansCommute {
+                Text("No commute").font(.caption2).foregroundStyle(.secondary)
+            } else if isCommute {
                 Image(systemName: "door.left.hand.open")
                     .foregroundStyle(.tint)
                     .accessibilityLabel("Commute class")
