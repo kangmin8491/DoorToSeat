@@ -28,6 +28,14 @@ struct SettingsView: View {
                     Text("What automatic tracking noticed: leaving and entering your places and buildings.")
                 }
 
+                if let expiry = AppExpiry.date {
+                    Section {
+                        LabeledContent("Test build works until", value: "\(Fmt.day(expiry)) \(Fmt.clock(expiry))")
+                    } footer: {
+                        Text("Installed from Xcode with a free account, the app stops opening after about a week. Reinstall before this date; records are kept.")
+                    }
+                }
+
                 if !store.data.skippedDays.isEmpty || !store.data.skippedClasses.isEmpty {
                     Section {
                         ForEach(store.data.skippedDays.sorted(), id: \.self) { key in

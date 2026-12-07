@@ -584,6 +584,18 @@ final class AppStore {
     func handleRegionEvent(identifier: String, inside: Bool, at date: Date) {
         let parts = identifier.split(separator: "|").map(String.init)
         guard parts.count >= 2, let id = UUID(uuidString: parts[1]) else { return }
+        // The first report for a region is where you are when it starts being watched
+        // (after install or a location change), not a move: record it, don't act on it.
+        // Repeats of the same state are ignored too.
+        var states = UserDefaults.standard.dictionary(forKey: "regionStates") as? [String: Bool] ?? [:]
+        let previous = states[identifier]
+        states[identifier] = inside
+        UserDefaults.standard.set(states, forKey: "regionStates")
+        if previous == inside { return }
+        if previous == nil {
+            log("\(inside ? "Inside" : "Outside") \(regionName(parts[0], id)) (start)", at: date)
+            return
+        }
         log("\(inside ? "Entered" : "Left") \(regionName(parts[0], id))", at: date)
         guard real.settings.autoTracking else { return }
         finishStaleTrips(now: date)

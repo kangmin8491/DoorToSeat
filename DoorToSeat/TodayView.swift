@@ -32,6 +32,7 @@ struct TodayView: View {
                     let plan = store.plan(for: commute)
                     SwiftUI.TimelineView(.periodic(from: .now, by: 30)) { context in
                         List {
+                            expirySection(now: context.date)
                             headline(commute: commute, plan: plan, now: context.date)
                             setupSection(commute: commute)
                             statusSection(plan: plan)
@@ -101,6 +102,26 @@ struct TodayView: View {
     }
 
     // MARK: Headline
+
+    /// A free-account test build stops opening after about a week; warn before tracking dies.
+    @ViewBuilder
+    private func expirySection(now: Date) -> some View {
+        if AppExpiry.isSoon(now: now), let date = AppExpiry.date {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(date > now ? "This build stops \(Fmt.clock(date, sameDayAs: now))" : "This build has expired")
+                            .font(.headline)
+                        Text("Reinstall DoorToSeat from Xcode before then, or automatic tracking stops. Your records stay.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
+        }
+    }
 
     private func headline(commute: Commute, plan: DayPlan, now: Date) -> some View {
         let (title, subtitle) = headlineText(commute: commute, plan: plan, now: now)

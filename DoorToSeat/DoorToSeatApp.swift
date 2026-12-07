@@ -16,6 +16,7 @@ struct DoorToSeatApp: App {
         LocationMonitor.shared.start()
         // A trip may be in progress (e.g. the app was relaunched in the background).
         TripTracker.shared.startIfNeeded()
+        AppExpiry.scheduleReminder()
     }
 
     var body: some Scene {
