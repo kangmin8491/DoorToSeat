@@ -13,6 +13,8 @@ struct MapPickerView: View {
     @State private var query = ""
     @State private var results: [MKMapItem] = []
     @State private var searching = false
+    @State private var satellite = false
+    @State private var message: String?
 
     init(title: String, initial: CLLocationCoordinate2D?, onSave: @escaping (CLLocationCoordinate2D) -> Void) {
         self.title = title
@@ -33,6 +35,7 @@ struct MapPickerView: View {
                 Map(position: $position) {
                     UserAnnotation()
                 }
+                .mapStyle(satellite ? MapStyle.hybrid : MapStyle.standard)
                 .onMapCameraChange(frequency: .continuous) { context in
                     center = context.region.center
                 }
@@ -66,14 +69,30 @@ struct MapPickerView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Text("Move the map so the pin sits on the spot, or search above.")
-                    .font(.footnote)
-                    .padding(12)
-                    .frame(maxWidth: .infinity)
-                    .background(.thinMaterial)
+                VStack(spacing: 10) {
+                    Picker("Map style", selection: $satellite) {
+                        Text("Map").tag(false)
+                        Text("Satellite").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(message ?? "Move the map so the pin sits on the spot. Building not found? Paste a Google Maps link.")
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        PasteButton(payloadType: String.self) { strings in
+                            let text = strings.first ?? ""
+                            Task { @MainActor in await useLink(text) }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonBorderShape(.capsule)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity)
+                .background(.thinMaterial)
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Search a building or address")
+                        prompt: "Search, or paste a map link")
             .onSubmit(of: .search) {
                 Task { await search() }
             }
@@ -102,6 +121,10 @@ struct MapPickerView: View {
         guard !text.isEmpty else { return }
         searching = true
         defer { searching = false }
+        if CoordinateParser.containsLink(text) || CoordinateParser.coordinate(in: text) != nil {
+            await useLink(text)
+            return
+        }
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = text
         if let center {
@@ -109,6 +132,24 @@ struct MapPickerView: View {
         }
         let response = try? await MKLocalSearch(request: request).start()
         results = Array((response?.mapItems ?? []).prefix(8))
+    }
+
+    /// Moves the pin to a pasted map link or typed coordinates.
+    private func useLink(_ text: String) async {
+        message = "Reading the link…"
+        if let coordinate = await CoordinateParser.resolve(text) {
+            move(to: coordinate)
+            message = "Pin moved to the link's spot. Check it on Satellite, then Save."
+        } else {
+            message = "Couldn't find a location in that. In Google Maps tap Share → Copy link, then paste."
+        }
+    }
+
+    private func move(to coordinate: CLLocationCoordinate2D) {
+        position = .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 300, longitudinalMeters: 300))
+        center = coordinate
+        results = []
+        query = ""
     }
 
     private func choose(_ item: MKMapItem) {
