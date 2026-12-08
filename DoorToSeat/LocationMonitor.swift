@@ -21,12 +21,16 @@ final class LocationMonitor {
     /// Call at launch so background relaunches for region events are handled.
     func start() {
         Task { await setUp() }
+        LegacyRegionMonitor.shared.sync()
     }
 
     /// Call after a place or building location changes.
     func refresh() {
         Task { await sync() }
+        LegacyRegionMonitor.shared.sync()
     }
+
+    private var lastCount: Int?
 
     private func setUp() async {
         if monitor == nil {
@@ -60,7 +64,76 @@ final class LocationMonitor {
             await monitor.add(condition, identifier: id, assuming: .unsatisfied)
         }
         let count = await monitor.identifiers.count
-        AppStore.shared.log("Watching \(count) places")
+        if count != lastCount {
+            lastCount = count
+            AppStore.shared.log("Watching \(count) places")
+        }
+    }
+}
+
+/// Backup for CLMonitor: classic region monitoring plus significant location changes.
+/// iOS relaunches a terminated app for these (the app was not woken for a departure with
+/// CLMonitor alone). Both paths report into the same handler, which ignores repeats.
+final class LegacyRegionMonitor: NSObject, CLLocationManagerDelegate {
+    static let shared = LegacyRegionMonitor()
+    private let manager = CLLocationManager()
+
+    override init() {
+        super.init()
+        manager.delegate = self
+    }
+
+    func sync() {
+        guard CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
+        let wanted = AppStore.shared.regionConditions()
+        for region in manager.monitoredRegions where wanted[region.identifier] == nil {
+            manager.stopMonitoring(for: region)
+        }
+        let existing = Set(manager.monitoredRegions.map(\.identifier))
+        for (id, r) in wanted where !existing.contains(id) {
+            let region = CLCircularRegion(center: r.center, radius: min(r.radius, manager.maximumRegionMonitoringDistance),
+                                          identifier: id)
+            region.notifyOnEntry = true
+            region.notifyOnExit = true
+            manager.startMonitoring(for: region)
+        }
+        if wanted.isEmpty {
+            manager.stopMonitoringSignificantLocationChanges()
+        } else {
+            manager.startMonitoringSignificantLocationChanges()
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        let id = region.identifier
+        Task { @MainActor in AppStore.shared.handleRegionEvent(identifier: id, inside: true, at: .now) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        let id = region.identifier
+        Task { @MainActor in AppStore.shared.handleRegionEvent(identifier: id, inside: false, at: .now) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        guard state != .unknown else { return }
+        let id = region.identifier
+        let inside = state == .inside
+        Task { @MainActor in AppStore.shared.handleRegionEvent(identifier: id, inside: inside, at: .now) }
+    }
+
+    /// A significant location change: a chance to close or follow a trip in progress.
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        Task { @MainActor in
+            AppStore.shared.finishStaleTrips()
+            TripTracker.shared.startIfNeeded()
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+
+    nonisolated func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        let id = region?.identifier ?? "?"
+        Task { @MainActor in AppStore.shared.log("Region watch failed: \(id.prefix(1))") }
     }
 }
 
