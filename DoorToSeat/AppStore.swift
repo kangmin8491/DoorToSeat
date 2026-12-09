@@ -649,7 +649,34 @@ final class AppStore {
             log(active.classStart == nil ? "Trip started (no class within 3 h)" : "Commute started for \(courseTitle(active.courseID) ?? "class")")
             notifyDeparture(active)
             TripTracker.shared.startIfNeeded()
+            arriveIfAlreadyNear(originID: originID, leftAt: time)
         }
+    }
+
+    /// A class building close to home can have its region overlap home's, so its "entered"
+    /// comes before "left home" and no entry follows. If a building was entered in the last
+    /// 30 minutes and you are still in its region, count the trip as heading there: arrival is
+    /// estimated from the walking distance (and moves if another building follows).
+    private func arriveIfAlreadyNear(originID: UUID, leftAt time: Date) {
+        let defaults = UserDefaults.standard
+        let states = defaults.dictionary(forKey: "regionStates") as? [String: Bool] ?? [:]
+        let dates = defaults.dictionary(forKey: "regionStateDates") as? [String: Double] ?? [:]
+        var near: (id: UUID, entered: Date)?
+        for (key, inside) in states where inside && key.hasPrefix("b|") {
+            let parts = key.split(separator: "|")
+            guard parts.count >= 2, let id = UUID(uuidString: String(parts[1])), let t = dates[key] else { continue }
+            let entered = Date(timeIntervalSince1970: t)
+            guard entered > time.addingTimeInterval(-30 * 60) else { continue }
+            if near == nil || entered > near!.entered { near = (id, entered) }
+        }
+        guard let near, let room = real.rooms.first(where: { $0.id == near.id }),
+              let lat = room.latitude, let lon = room.longitude,
+              let origin = real.origins.first(where: { $0.id == originID }),
+              let olat = origin.latitude, let olon = origin.longitude else { return }
+        let meters = CLLocation(latitude: olat, longitude: olon).distance(from: CLLocation(latitude: lat, longitude: lon))
+        let walk = meters * Planner.detourFactor / Planner.walkingMetersPerMinute * 60
+        log("Already near \(regionName("b", near.id)) when leaving")
+        arrivedAtBuilding(roomID: near.id, at: max(time.addingTimeInterval(max(walk, 60)), near.entered))
     }
 
     /// Came back home without an arrival being detected. Short outings (under 10 minutes) are
