@@ -587,10 +587,20 @@ final class AppStore {
         // The first report for a region is where you are when it starts being watched
         // (after install or a location change), not a move: record it, don't act on it.
         // Repeats of the same state are ignored too.
-        var states = UserDefaults.standard.dictionary(forKey: "regionStates") as? [String: Bool] ?? [:]
+        // On relaunch CLMonitor re-reports a region's last change with its original (old) date,
+        // which can arrive after the classic monitor already reported a newer change: a stale
+        // "Entered home" once undid a departure. Reports older than the last change are ignored.
+        let defaults = UserDefaults.standard
+        var stateDates = defaults.dictionary(forKey: "regionStateDates") as? [String: Double] ?? [:]
+        if let last = stateDates[identifier], date.timeIntervalSince1970 < last - 1 { return }
+        var states = defaults.dictionary(forKey: "regionStates") as? [String: Bool] ?? [:]
         let previous = states[identifier]
         states[identifier] = inside
-        UserDefaults.standard.set(states, forKey: "regionStates")
+        defaults.set(states, forKey: "regionStates")
+        if previous != inside {
+            stateDates[identifier] = date.timeIntervalSince1970
+            defaults.set(stateDates, forKey: "regionStateDates")
+        }
         if previous == inside { return }
         if previous == nil {
             log("\(inside ? "Inside" : "Outside") \(regionName(parts[0], id)) (start)", at: date)
@@ -686,24 +696,47 @@ final class AppStore {
     }
 
 
+    /// The room a session's class meets in that day (a one-day change included), if it is for a class.
+    private static func plannedRoomID(_ s: CommuteSession, in d: AppData) -> UUID? {
+        guard let courseID = s.courseID, let start = s.classStart,
+              let course = d.courses.first(where: { $0.id == courseID }) else { return nil }
+        return d.roomChanges["\(Fmt.dayKey(start))|\(courseID.uuidString)"] ?? course.roomID
+    }
+
+    /// Reaching a class building ends the trip (seat time estimated). Walking across campus
+    /// passes other buildings first, so an estimated arrival moves to a later building reached
+    /// within 20 minutes, unless it is already the class's own building.
     private func arrivedAtBuilding(roomID representative: UUID, at time: Date) {
+        var moved = false
         updateReal { d in
             guard let id = d.activeSessionID, let i = d.sessions.firstIndex(where: { $0.id == id }),
-                  let left = d.sessions[i].leftHome, d.sessions[i].entrance == nil, d.sessions[i].seated == nil,
+                  let left = d.sessions[i].leftHome, d.sessions[i].seated == nil || d.sessions[i].autoSeated,
                   time > left, time.timeIntervalSince(left) < 2 * 3600,
                   let rep = d.rooms.first(where: { $0.id == representative }) else { return }
             let key = AppStore.buildingKey(rep)
-            let roomsHere = d.rooms.filter { AppStore.buildingKey($0) == key }.map(\.id)
-            if !roomsHere.contains(d.sessions[i].roomID) {
-                // Went to a different building than planned (or a trip with no class): use this building.
-                d.sessions[i].roomID = representative
+            let planned = AppStore.plannedRoomID(d.sessions[i], in: d)
+            let plannedKey = planned.flatMap { p in d.rooms.first { $0.id == p } }.map { AppStore.buildingKey($0) }
+            if let entrance = d.sessions[i].entrance {
+                guard d.sessions[i].autoSeated, time > entrance, time.timeIntervalSince(entrance) < 20 * 60,
+                      let current = d.rooms.first(where: { $0.id == d.sessions[i].roomID }),
+                      AppStore.buildingKey(current) != key, AppStore.buildingKey(current) != plannedKey else { return }
+                moved = true
+            }
+            if let planned, plannedKey == key {
+                d.sessions[i].roomID = planned
+            } else {
+                let roomsHere = d.rooms.filter { AppStore.buildingKey($0) == key }.map(\.id)
+                if !roomsHere.contains(d.sessions[i].roomID) {
+                    // Went to a different building than planned (or a trip with no class): use this building.
+                    d.sessions[i].roomID = representative
+                }
             }
             d.sessions[i].entrance = time
             d.sessions[i].seated = time.addingTimeInterval(Double(d.settings.insideMinutes) * 60)
             d.sessions[i].autoSeated = true
             d.sessions[i].autoDetected = true
         }
-        if activeSession?.entrance == time { log("Arrival recorded") }
+        if activeSession?.entrance == time { log(moved ? "Arrival moved here" : "Arrival recorded") }
     }
 
     /// Closes trips that are done: an estimated seat time 20 minutes old, or a trip with no
