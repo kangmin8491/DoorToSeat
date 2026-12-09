@@ -405,6 +405,7 @@ final class AppStore {
         update { d in
             guard let i = d.sessions.firstIndex(where: { $0.id == session.id }) else { return }
             d.sessions[i] = session
+            if session.seated != nil, session.note == AppStore.noArrivalNote { d.sessions[i].note = "" }
             if session.seated != nil, d.activeSessionID == session.id {
                 d.activeSessionID = nil
             }

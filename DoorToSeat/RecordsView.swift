@@ -82,7 +82,8 @@ private struct RecordRow: View {
             Text("Getting ready \(Fmt.minutes(session.prepSeconds)) · Out the door \(Fmt.minutes(session.doorSeconds)) · Door to seat \(Fmt.minutes(session.travelSeconds))\(session.autoSeated ? " (seat time estimated)" : "")")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if !session.note.isEmpty {
+            // The "no arrival" hint is done with once a seat time has been added.
+            if !session.note.isEmpty, !(session.note == AppStore.noArrivalNote && session.seated != nil) {
                 Text(session.note).font(.caption).italic()
             }
         }
