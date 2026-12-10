@@ -13,6 +13,9 @@ enum Notifier {
 
     static let prefix = "dts.c."
     static let testID = "dts.test"
+    /// The last reschedule. Each one waits for the previous to finish, so an older set of
+    /// reminders can never be added after a newer one removed it (e.g. a skipped day).
+    private static var lastReschedule: Task<Void, Never>?
 
     static func requestAuthorization() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
@@ -45,7 +48,9 @@ enum Notifier {
         }
         let scheduled = requests.compactMap { $0 }
         let center = UNUserNotificationCenter.current()
-        Task {
+        let previous = lastReschedule
+        lastReschedule = Task {
+            await previous?.value
             let pending = await center.pendingNotificationRequests()
             let old = pending.map(\.identifier).filter { $0.hasPrefix(prefix) || ["dts.prepStart", "dts.ready", "dts.leave"].contains($0) }
             center.removePendingNotificationRequests(withIdentifiers: old)

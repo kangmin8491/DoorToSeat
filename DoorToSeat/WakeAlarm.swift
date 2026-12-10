@@ -43,8 +43,13 @@ final class WakeAlarm {
 
     /// Replaces this app's scheduled alarms with one per upcoming commute (at most 3).
     func sync(_ wakeups: [(title: String, at: Date)], enabled: Bool) {
-        syncTask?.cancel()
+        // The previous sync is cancelled and awaited, so an alarm it was still scheduling
+        // can't appear after this sync has cleared the old ones.
+        let previous = syncTask
+        previous?.cancel()
         syncTask = Task {
+            await previous?.value
+            if Task.isCancelled { return }
             let manager = AlarmManager.shared
             authorized = manager.authorizationState == .authorized
             for alarm in (try? manager.alarms) ?? [] where alarm.state == .scheduled && !testIDs.contains(alarm.id) {

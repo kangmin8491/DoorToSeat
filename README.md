@@ -12,7 +12,7 @@ Map apps estimate the trip to a building's entrance. Students are late because o
 09:00  Class starts
 ```
 
-It needs no transit data, map API, account, or location access, so it works for students in any country.
+It needs no transit data, map API, or account, so it works for students in any country. Location is optional: with it, leaving home and reaching the class building are recorded automatically, and every location stays on the iPhone.
 
 Built for [GenHacks 2026](https://genhacks-open.devpost.com/) (Open track).
 
@@ -21,16 +21,21 @@ Built for [GenHacks 2026](https://genhacks-open.devpost.com/) (Open track).
 - **Weekly timetable**: add classes by hand (one class can repeat on several weekdays) or **import a screenshot** of your timetable. The screenshot is read on the iPhone with Apple Vision: weekday headers give the columns, hour labels give the time scale, and each block becomes a class you confirm or fix before saving. The first class of each day is the one DoorToSeat plans the commute for.
 - **Places you leave from**: dorm, studio, family home. Door-to-seat records are kept per place, and you choose today's place on the Today tab.
 - **Record a commute**: tap *Start getting ready → Ready → Leave home → Seated*. You can start from *Leave home*. *Building entrance* is an optional mark that measures the time between the entrance and your seat.
+- **Automatic tracking (optional)**: pin your home and each class building on a map (search, satellite view, or a pasted map link). With location set to *Always*, iOS region monitoring records the moment you leave home and the moment you reach the building, even when the app is closed. During the trip GPS runs only until you are within 60 m of a class building, then turns off. Walking across campus past other buildings moves the arrival to the building you actually reached. Seated time is estimated as arrival + your usual entrance-to-seat minutes until you tap *I'm seated*. Every location stays on the iPhone.
+- **Pace on the way**: right after you leave, a notification says whether your usual pace gets you seated on time, how much faster you need to walk, or how late you will be even hurrying.
+- **Walking data**: steps and distance from the iPhone's motion data are added to each trip. Bus or car rides are detected and left out of walking plans; rushed or relaxed walks are converted to your usual pace before they count.
+- **Wake-up alarm (optional)**: a real alarm (AlarmKit, rings through silent mode) at the *start getting ready* time. It moves by itself as your records change the plan.
+- **Exam or room change**: change one class meeting's room or start time for that day only.
 - **Measure a route any time**: a practice run (stopwatch button on Today) records door-to-seat for a place and room without a class — an evening walk counts the same. Practice runs feed the "this room" estimate.
 - **Record without opening the app**: big *Leave home* / *Seated* buttons on Today, plus App Shortcuts for Siri ("I'm leaving with DoorToSeat"), the Shortcuts app and Back Tap.
 - **Skip a class**: not going to the first class? Skip it for that day and the next class becomes the commute.
-- **Personal timeline**: door-to-seat time uses the most specific records that exist (at least 3): this place → this room at a similar class time, then this place → this room, then the same building. Getting-ready and ready-to-door times use all your mornings. Until there are 3 records, your own first estimate is used. The screen shows which rule and how many records each time uses.
+- **Personal timeline**: door-to-seat time uses the most specific records that exist (at least 3): this place → this room at a similar class time, then this place → this room, then the same building. Getting-ready and ready-to-door times use all your mornings. With fewer than 3 records it uses the trips it has; with none, the walking distance between the two map pins; otherwise your own first estimate. The screen shows which rule and how many records each time uses.
 - **Usual or Safe**: *Usual* plans with the median of your last 7 records; *Safe* plans for slower days (80th percentile).
 - **Local notifications** for starting to get ready, finishing, and leaving, for the next week of school days. Reminders are replaced whenever the timetable, place, or estimates change; steps you already recorded are not notified. Days off can be skipped.
 - **Records**: fix a wrong tap, fill in a missed one, add a note, see seated-vs-target, delete, export everything as CSV.
 - **Sample mode**: a timetable and a few weeks of made-up commutes for trying the app instantly. Sample data is stored separately and never mixes with real records.
 
-Planned next: Apple Watch buttons for *Leave home* and *Seated* (Watch Connectivity), and alarm-style reminders.
+Planned next: Apple Watch buttons for *Leave home* and *Seated* (Watch Connectivity).
 
 ## Run it
 
@@ -55,6 +60,6 @@ With a free Personal Team the installed app expires after 7 days. Export your re
 
 ## Tools and sources
 
-- Swift, SwiftUI, Observation, UserNotifications, PhotosUI, Vision text recognition, App Intents (Apple).
+- Swift, SwiftUI, Observation, UserNotifications, PhotosUI, Vision text recognition, App Intents, Core Location (CLMonitor, region monitoring, live location updates), Core Motion (pedometer, motion activity), MapKit, AlarmKit (Apple).
 - Development assistance: Claude (Anthropic) and Codex (OpenAI).
-- Verified on the iPhone 17 simulator running iOS 27.2: the app builds and launches, and enabling Sample mode in Settings displays the Today timeline for six sample commutes. Physical iPhone installation and lock-screen notifications still need verification.
+- Tested daily on a physical iPhone 15 (iOS 27.2.1) on real walks to class in December 2026. Field tests found and fixed: a stale region report undoing a departure, arrivals at buildings passed on the way, a class building whose region overlaps home's, and the app not being woken after it was closed. Sample mode also runs in the iOS 27.2 simulator.

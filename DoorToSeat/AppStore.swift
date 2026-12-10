@@ -163,6 +163,14 @@ final class AppStore {
         upcomingCommutes(from: time, in: source).first { $0.classStart.timeIntervalSince(time) <= 3 * 3600 }
     }
 
+    /// Getting ready can start more than 3 hours before a late-morning class. Such a tap still
+    /// belongs to the day's commute when it is within an hour of the planned start-getting-ready time.
+    func commute(forPrepAt time: Date) -> Commute? {
+        guard let next = upcomingCommutes(from: time).first,
+              Calendar.current.isDate(next.classStart, inSameDayAs: time) else { return nil }
+        return time >= plan(for: next).prepStart.addingTimeInterval(-3600) ? next : nil
+    }
+
     /// A practice run in progress: a door-to-seat measurement not tied to a class.
     var activePractice: CommuteSession? {
         guard let s = activeSession, s.classStart == nil else { return nil }
@@ -339,7 +347,8 @@ final class AppStore {
         var session: CommuteSession
         if let id = d.activeSessionID, let existing = d.sessions.first(where: { $0.id == id }) {
             session = existing
-        } else if let commute = self.commute(forTripAt: date) {
+        } else if let commute = self.commute(forTripAt: date)
+                    ?? (step == .prepStart || step == .ready ? self.commute(forPrepAt: date) : nil) {
             // A commute keeps its class, room and starting place even if the timetable changes later.
             session = CommuteSession(courseID: commute.courseID, originID: currentOriginID,
                                      roomID: commute.roomID, classStart: commute.classStart,
@@ -404,7 +413,11 @@ final class AppStore {
     func updateSession(_ session: CommuteSession) {
         update { d in
             guard let i = d.sessions.firstIndex(where: { $0.id == session.id }) else { return }
+            let old = d.sessions[i]
             d.sessions[i] = session
+            // The student set the seat time by hand: it is no longer the automatic estimate
+            // (otherwise walking data is never filled in for this trip).
+            if session.autoSeated, session.seated != old.seated { d.sessions[i].autoSeated = false }
             if session.seated != nil, session.note == AppStore.noArrivalNote { d.sessions[i].note = "" }
             if session.seated != nil, d.activeSessionID == session.id {
                 d.activeSessionID = nil
@@ -617,7 +630,7 @@ final class AppStore {
         finishStaleTrips(now: date)
         switch (parts[0], inside) {
         case ("o", false): leftOrigin(id, at: date.addingTimeInterval(-edgeMinutes * 60))
-        case ("o", true): returnedHome(id)
+        case ("o", true): returnedHome(id, at: date)
         case ("b", true):
             arrivedAtBuilding(roomID: id,
                               at: date.addingTimeInterval(LocationMonitor.buildingRadius / Planner.walkingMetersPerMinute * 60))
@@ -687,14 +700,15 @@ final class AppStore {
 
     /// Came back home without an arrival being detected. Short outings (under 10 minutes) are
     /// dropped; longer ones are kept as incomplete trips so the seat time can be added later.
-    private func returnedHome(_ originID: UUID) {
-        updateReal { d in d.lastReturnHome = Date() }
+    private func returnedHome(_ originID: UUID, at date: Date) {
+        // The event time, not now: iOS can deliver a region event late (app woken in the background).
+        updateReal { d in d.lastReturnHome = date }
         updateReal { d in
             guard let id = d.activeSessionID, let i = d.sessions.firstIndex(where: { $0.id == id }),
                   d.sessions[i].autoDetected, d.sessions[i].originID == originID,
                   d.sessions[i].entrance == nil, d.sessions[i].seated == nil else { return }
             d.activeSessionID = nil
-            if let left = d.sessions[i].leftHome, Date().timeIntervalSince(left) < 10 * 60 {
+            if let left = d.sessions[i].leftHome, date.timeIntervalSince(left) < 10 * 60 {
                 d.sessions.remove(at: i)
             } else {
                 d.sessions[i].note = AppStore.noArrivalNote
