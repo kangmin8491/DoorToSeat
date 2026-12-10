@@ -85,10 +85,12 @@ struct PlanSettings: Codable, Hashable {
     var autoTracking = true
     /// Minutes from the building entrance to sitting down, used after an automatic arrival.
     var insideMinutes = 3
+    /// Ring a real alarm (AlarmKit) when it is time to start getting ready.
+    var wakeAlarm = false
 
     enum CodingKeys: String, CodingKey {
         case seatBufferMinutes, initialPrepMinutes, initialDoorMinutes, initialTravelMinutes, mode
-        case autoTracking, insideMinutes
+        case autoTracking, insideMinutes, wakeAlarm
     }
 }
 
@@ -102,6 +104,7 @@ extension PlanSettings {
         mode = try c.decodeIfPresent(PlanMode.self, forKey: .mode) ?? .usual
         autoTracking = try c.decodeIfPresent(Bool.self, forKey: .autoTracking) ?? true
         insideMinutes = try c.decodeIfPresent(Int.self, forKey: .insideMinutes) ?? 3
+        wakeAlarm = try c.decodeIfPresent(Bool.self, forKey: .wakeAlarm) ?? false
     }
 }
 

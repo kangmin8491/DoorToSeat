@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var testScheduled = false
+    @State private var alarmTestSet = false
     @State private var picking: LocationTarget?
     private let auth = LocationAuth.shared
 
@@ -10,6 +11,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 trackingSection
+                alarmSection
                 placesSection
                 buildingsSection
                 planSection
@@ -94,6 +96,37 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .locationPicker($picking, store: store)
+        }
+    }
+
+    private var alarmSection: some View {
+        Section {
+            Toggle("Wake-up alarm", isOn: Binding(
+                get: { store.data.settings.wakeAlarm },
+                set: { on in
+                    if on {
+                        Task {
+                            if await WakeAlarm.shared.requestAuthorization() {
+                                store.updateSettings { $0.wakeAlarm = true }
+                            } else {
+                                auth.openSettings()
+                            }
+                        }
+                    } else {
+                        store.updateSettings { $0.wakeAlarm = false }
+                    }
+                }))
+            if store.data.settings.wakeAlarm {
+                LabeledContent("Next alarm", value: WakeAlarm.shared.nextAlarm.map { "\(Fmt.day($0)) \(Fmt.clock($0))" } ?? "None scheduled")
+                Button(alarmTestSet ? "Test alarm set — rings in about 1 minute" : "Test alarm in 1 minute") {
+                    Task { alarmTestSet = await WakeAlarm.shared.scheduleTest() }
+                }
+                .disabled(alarmTestSet)
+            }
+        } header: {
+            Text("Alarm")
+        } footer: {
+            Text("Rings like the Clock app, even in silent mode, when it's time to start getting ready. The time follows your plan, so it moves as your records change.")
         }
     }
 

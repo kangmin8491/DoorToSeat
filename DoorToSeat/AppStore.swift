@@ -453,6 +453,11 @@ final class AppStore {
                            done: (index == 0 && commuteSession != nil) ? activeDone : [])
         }
         Notifier.reschedule(entries)
+        guard !isSampleMode else { return }
+        let wakeups = entries.enumerated().compactMap { index, entry -> (title: String, at: Date)? in
+            (index == 0 && commuteSession != nil) ? nil : (entry.title, entry.plan.prepStart)
+        }
+        WakeAlarm.shared.sync(wakeups, enabled: data.settings.wakeAlarm)
     }
 
     // MARK: Export

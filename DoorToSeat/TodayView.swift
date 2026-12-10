@@ -34,6 +34,7 @@ struct TodayView: View {
                         List {
                             expirySection(now: context.date)
                             headline(commute: commute, plan: plan, now: context.date)
+                            alarmRow(plan: plan)
                             setupSection(commute: commute)
                             statusSection(plan: plan)
                             startSection
@@ -119,6 +120,18 @@ struct TodayView: View {
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
+            }
+        }
+    }
+
+    /// Shows the wake-up alarm when one is set for this commute.
+    @ViewBuilder
+    private func alarmRow(plan: DayPlan) -> some View {
+        if store.data.settings.wakeAlarm, store.activeSession == nil, let next = WakeAlarm.shared.nextAlarm,
+           abs(next.timeIntervalSince(plan.prepStart)) < 60 {
+            Section {
+                Label("Alarm set for \(Fmt.clock(next))", systemImage: "alarm.fill")
+                    .foregroundStyle(.orange)
             }
         }
     }
