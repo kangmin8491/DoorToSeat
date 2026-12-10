@@ -16,6 +16,8 @@ It needs no transit data, map API, or account, so it works for students in any c
 
 Built for [GenHacks 2026](https://genhacks-open.devpost.com/) (Open track).
 
+![How DoorToSeat works: timetable, plan, wake-up alarm, automatic trip, record, and each trip updating the next plan](docs/how-it-works.png)
+
 ## Features (iPhone)
 
 - **Weekly timetable**: add classes by hand (one class can repeat on several weekdays) or **import a screenshot** of your timetable. The screenshot is read on the iPhone with Apple Vision: weekday headers give the columns, hour labels give the time scale, and each block becomes a class you confirm or fix before saving. The first class of each day is the one DoorToSeat plans the commute for.
