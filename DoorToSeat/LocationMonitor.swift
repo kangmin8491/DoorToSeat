@@ -46,9 +46,11 @@ final class LocationMonitor {
                     guard inside || event.state == .unsatisfied else { continue }
                     AppStore.shared.handleRegionEvent(identifier: event.identifier, inside: inside, at: event.date)
                 }
-            } catch {
-                listening = false
-            }
+            } catch {}
+            // The event stream ended (an error): listen again shortly. The classic monitor covers the gap.
+            listening = false
+            try? await Task.sleep(for: .seconds(30))
+            await setUp()
         }
     }
 

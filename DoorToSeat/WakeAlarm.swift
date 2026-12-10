@@ -30,8 +30,7 @@ final class WakeAlarm {
     /// Rings once in a minute, to hear what it sounds like.
     func scheduleTest() async -> Bool {
         let alert = AlarmPresentation.Alert(
-            title: "DoorToSeat test alarm",
-            stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.circle"))
+            title: "DoorToSeat test alarm")
         let attributes = AlarmAttributes<WakeAlarmMetadata>(
             presentation: AlarmPresentation(alert: alert), metadata: WakeAlarmMetadata(), tintColor: .orange)
         let configuration = AlarmManager.AlarmConfiguration<WakeAlarmMetadata>.alarm(
@@ -60,8 +59,7 @@ final class WakeAlarm {
                 for wakeup in wakeups.prefix(3) where wakeup.at > Date().addingTimeInterval(60) {
                     if Task.isCancelled { return }
                     let alert = AlarmPresentation.Alert(
-                        title: "Time to get ready · \(wakeup.title)",
-                        stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.circle"))
+                        title: "Time to get ready · \(wakeup.title)")
                     let attributes = AlarmAttributes<WakeAlarmMetadata>(
                         presentation: AlarmPresentation(alert: alert), metadata: WakeAlarmMetadata(), tintColor: .orange)
                     let configuration = AlarmManager.AlarmConfiguration<WakeAlarmMetadata>.alarm(
