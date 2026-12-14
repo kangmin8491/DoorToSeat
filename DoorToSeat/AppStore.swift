@@ -632,8 +632,9 @@ final class AppStore {
         case ("o", false): leftOrigin(id, at: date.addingTimeInterval(-edgeMinutes * 60))
         case ("o", true): returnedHome(id, at: date)
         case ("b", true):
-            arrivedAtBuilding(roomID: id,
-                              at: date.addingTimeInterval(LocationMonitor.buildingRadius / Planner.walkingMetersPerMinute * 60))
+            // iOS reports entering a building region late: on Dec 14 the event came at 1:56:36
+            // and the student was seated by 1:57, so the event time is used as the entrance.
+            arrivedAtBuilding(roomID: id, at: date)
         default: break
         }
     }
