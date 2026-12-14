@@ -206,7 +206,8 @@ final class AppStore {
 
     func plan(for commute: Commute) -> DayPlan {
         Planner.plan(classStart: commute.classStart, roomID: commute.roomID, originID: currentOriginID,
-                     settings: data.settings, sessions: data.sessions, rooms: data.rooms, origins: data.origins)
+                     settings: data.settings, sessions: data.sessions, rooms: data.rooms, origins: data.origins,
+                     courses: data.courses)
     }
 
     var currentPlan: DayPlan? {
@@ -658,7 +659,7 @@ final class AppStore {
             if let commute {
                 session.plannedLeave = Planner.plan(classStart: commute.classStart, roomID: commute.roomID,
                                                     originID: originID, settings: d.settings, sessions: d.sessions,
-                                                    rooms: d.rooms, origins: d.origins).leave
+                                                    rooms: d.rooms, origins: d.origins, courses: d.courses).leave
             }
             session.autoDetected = true
             d.sessions.append(session)
@@ -894,7 +895,8 @@ final class AppStore {
         let commute = Commute(courseID: session.courseID, title: courseTitle(session.courseID) ?? "Class",
                               roomID: session.roomID, classStart: start)
         let plan = Planner.plan(classStart: start, roomID: session.roomID, originID: session.originID,
-                                settings: real.settings, sessions: real.sessions, rooms: real.rooms, origins: real.origins)
+                                settings: real.settings, sessions: real.sessions, rooms: real.rooms, origins: real.origins,
+                                courses: real.courses)
         let advice = plan.advice(leavingAt: left)
         Notifier.notifyNow(id: "dts.depart", title: "Left \(originName(session.originID)) at \(Fmt.clock(left))",
                            body: "\(advice.message) Seat target \(Fmt.clock(plan.seatTarget)) · \(commute.title).")

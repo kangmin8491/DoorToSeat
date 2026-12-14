@@ -112,7 +112,9 @@ enum Planner {
     /// Ready       = leave − ready-to-door time
     /// Prep start  = ready − getting-ready time
     static func plan(classStart: Date, roomID: UUID, originID: UUID?, settings: PlanSettings,
-                     sessions: [CommuteSession], rooms: [Room], origins: [Origin]) -> DayPlan {
+                     sessions allSessions: [CommuteSession], rooms: [Room], origins: [Origin],
+                     courses: [Course]) -> DayPlan {
+        let sessions = planningSessions(allSessions, courses: courses)
         let mode = settings.mode
         let travel = travelEstimate(classStart: classStart, roomID: roomID, originID: originID,
                                     settings: settings, sessions: sessions, rooms: rooms, origins: origins)
@@ -134,6 +136,26 @@ enum Planner {
         return DayPlan(classStart: classStart, seatTarget: seatTarget, leave: leave, ready: ready,
                        prepStart: prepStart, bufferMinutes: settings.seatBufferMinutes,
                        prep: prep, door: door, travel: travel, fastestTravelMinutes: min(fastest, travel.minutes))
+    }
+
+    /// The longest a trip with no class can take and still count as a walk to a building.
+    static let maxTripMinutes = 60
+
+    /// Trips that tell how long getting to class takes. A trip made for a class always counts.
+    /// A trip with no class counts only when it left within the hours of the timetable
+    /// (from 2 hours before the earliest class to the latest class start) and took at most an hour:
+    /// a walk at midnight that happens to pass a campus building is not a commute.
+    static func planningSessions(_ sessions: [CommuteSession], courses: [Course]) -> [CommuteSession] {
+        let starts = courses.filter(\.plansCommute).map(\.startMinute)
+        guard let earliest = starts.min(), let latest = starts.max() else { return sessions }
+        return sessions.filter { s in
+            if s.classStart != nil || s.courseID != nil { return true }
+            guard let left = s.leftHome else { return true }
+            let minute = Fmt.minute(of: left)
+            guard minute >= earliest - 120, minute <= latest else { return false }
+            if let travel = s.travelSeconds, travel > Double(maxTripMinutes) * 60 { return false }
+            return true
+        }
     }
 
     /// Door-to-seat time from this place to this room:
