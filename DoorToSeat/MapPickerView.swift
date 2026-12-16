@@ -58,7 +58,7 @@ struct MapPickerView: View {
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(item.name ?? "Place")
-                                if let address = item.placemark.title {
+                                if let address = item.address?.shortAddress ?? item.address?.fullAddress {
                                     Text(address).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -153,7 +153,7 @@ struct MapPickerView: View {
     }
 
     private func choose(_ item: MKMapItem) {
-        let coordinate = item.placemark.coordinate
+        let coordinate = item.location.coordinate
         position = .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 300, longitudinalMeters: 300))
         center = coordinate
         results = []
