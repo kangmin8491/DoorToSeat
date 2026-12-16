@@ -82,9 +82,9 @@ struct SettingsView: View {
                 }
 
                 Section("How the plan is calculated") {
-                    Text("Seated = first class − your buffer\nLeave = seated − door-to-seat time\nReady = leave − ready-to-door time\nStart getting ready = ready − getting-ready time")
+                    Text("At the building = first class − your buffer\nLeave = at the building − door-to-building time\nReady = leave − ready-to-door time\nStart getting ready = ready − getting-ready time")
                         .font(.callout)
-                    Text("Door-to-seat time comes from your own commutes from the same place: first to this room at a similar class time, then to this room, then to the same building. Each needs 3 records; until then your own estimate is used. Usual uses the median of your last 7 records, Safe the 80th percentile.")
+                    Text("Door-to-building time comes from your own commutes from the same place: first to this room at a similar class time, then to this room, then to the same building. Each needs 3 records; until then your own estimate is used. Usual uses the median of your last 7 records, Safe the 80th percentile.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -156,14 +156,10 @@ struct SettingsView: View {
                     }
                 }
             }
-            Stepper("Entrance → seat: \(store.data.settings.insideMinutes) min",
-                    value: Binding(get: { store.data.settings.insideMinutes },
-                                   set: { v in store.updateSettings { $0.insideMinutes = v } }),
-                    in: 0...15)
         } header: {
             Text("Automatic tracking")
         } footer: {
-            Text("\(auth.statusText). DoorToSeat notices when you leave a place below and when you reach a class building, and records the trip by itself — evening walks count too. Steps from your iPhone show whether you walked at your usual pace or rushed. The seat time is the arrival plus the entrance-to-seat minutes; tap Seated to correct it. Locations stay on this iPhone.")
+            Text("\(auth.statusText). DoorToSeat notices when you leave a place below and when you reach a class building, and records the trip by itself — evening walks count too. The trip ends when you reach the building: that is the last point GPS can tell reliably, so plans count back from it. Tap Seated in class if you also want the seat time. Steps from your iPhone show whether you walked at your usual pace or rushed. Locations stay on this iPhone.")
         }
     }
 
@@ -218,7 +214,7 @@ struct SettingsView: View {
         } header: {
             Text("Places you leave from")
         } footer: {
-            Text("Dorm, studio, family home… Set each one on the map so leaving it is recorded automatically. Door-to-seat records are kept per place.")
+            Text("Dorm, studio, family home… Set each one on the map so leaving it is recorded automatically. Trip records are kept per place.")
         }
     }
 
@@ -231,7 +227,9 @@ struct SettingsView: View {
                     Text(mode.title).tag(mode)
                 }
             }
-            Stepper("Seated \(store.data.settings.seatBufferMinutes) min before class",
+            Stepper(store.data.settings.seatBufferMinutes == 0
+                        ? "At the building when class starts"
+                        : "At the building \(store.data.settings.seatBufferMinutes) min before class",
                     value: Binding(get: { store.data.settings.seatBufferMinutes },
                                    set: { v in store.updateSettings { $0.seatBufferMinutes = v } }),
                     in: 0...30)
@@ -252,7 +250,7 @@ struct SettingsView: View {
                     value: Binding(get: { store.data.settings.initialDoorMinutes },
                                    set: { v in store.updateSettings { $0.initialDoorMinutes = v } }),
                     in: 0...30)
-            Stepper("Door to seat: \(store.data.settings.initialTravelMinutes) min",
+            Stepper("Door to building: \(store.data.settings.initialTravelMinutes) min",
                     value: Binding(get: { store.data.settings.initialTravelMinutes },
                                    set: { v in store.updateSettings { $0.initialTravelMinutes = v } }),
                     in: 1...240)

@@ -42,7 +42,7 @@ struct Estimate {
 /// The timeline for one commute, counted backwards from the class start.
 struct DayPlan {
     let classStart: Date
-    let seatTarget: Date
+    let arriveBy: Date
     let leave: Date
     let ready: Date
     let prepStart: Date
@@ -55,7 +55,8 @@ struct DayPlan {
 
     /// What pace is needed when leaving at `time`.
     func advice(leavingAt time: Date) -> EffortAdvice {
-        EffortAdvice.make(available: seatTarget.timeIntervalSince(time) / 60,
+        EffortAdvice.make(available: arriveBy.timeIntervalSince(time) / 60,
+                          toClass: classStart.timeIntervalSince(time) / 60,
                           usual: travel.minutes, fastest: fastestTravelMinutes)
     }
 }
@@ -77,13 +78,14 @@ struct EffortAdvice {
         }
     }
 
-    static func make(available: Double, usual: Int, fastest: Int) -> EffortAdvice {
+    /// `available`: minutes until the arrival target; `toClass`: minutes until class starts.
+    static func make(available: Double, toClass: Double, usual: Int, fastest: Int) -> EffortAdvice {
         let u = Double(usual)
         if available >= u + 3 {
             return EffortAdvice(level: .relaxed, message: "\(Int(available - u)) min to spare — take it easy.")
         }
         if available >= u {
-            return EffortAdvice(level: .normal, message: "Your usual pace gets you seated on time.")
+            return EffortAdvice(level: .normal, message: "Your usual pace gets you there on time.")
         }
         if available >= Double(fastest), available > 0 {
             let percent = Int(((u / available) - 1) * 100 + 0.5)
@@ -93,7 +95,12 @@ struct EffortAdvice {
             return EffortAdvice(level: .hurry, message: "Hurry — about \(percent)% faster than usual. Your fastest is \(fastest) min.")
         }
         let late = max(1, Int((Double(fastest) - available).rounded(.up)))
-        return EffortAdvice(level: .late, message: "Even hurrying you'll be about \(late) min late.")
+        if Double(fastest) <= toClass {
+            // Past the student's own target, but still at the building before class starts.
+            return EffortAdvice(level: .hurry, message: "Hurry — you'll reach the building about \(late) min after your target, still before class starts.")
+        }
+        let classLate = max(1, Int((Double(fastest) - toClass).rounded(.up)))
+        return EffortAdvice(level: .late, message: "Even hurrying you'll reach the building about \(classLate) min after class starts.")
     }
 }
 
@@ -107,8 +114,8 @@ enum Planner {
     static let walkingMetersPerMinute = 80.0
     static let detourFactor = 1.3
 
-    /// Seat target = class start − buffer
-    /// Leave       = seat target − door-to-seat time (from this place, to this room)
+    /// Arrive by   = class start − buffer (reaching the class building)
+    /// Leave       = arrive by − door-to-building time (from this place, to this room)
     /// Ready       = leave − ready-to-door time
     /// Prep start  = ready − getting-ready time
     static func plan(classStart: Date, roomID: UUID, originID: UUID?, settings: PlanSettings,
@@ -123,8 +130,8 @@ enum Planner {
         let prep = estimate(samples(sessions, \.prepSeconds), initial: settings.initialPrepMinutes,
                             mode: mode, scope: "all mornings")
 
-        let seatTarget = classStart.addingTimeInterval(-Double(settings.seatBufferMinutes) * 60)
-        let leave = seatTarget.addingTimeInterval(-Double(travel.minutes) * 60)
+        let arriveBy = classStart.addingTimeInterval(-Double(settings.seatBufferMinutes) * 60)
+        let leave = arriveBy.addingTimeInterval(-Double(travel.minutes) * 60)
         let ready = leave.addingTimeInterval(-Double(door.minutes) * 60)
         let prepStart = ready.addingTimeInterval(-Double(prep.minutes) * 60)
 
@@ -133,7 +140,7 @@ enum Planner {
         let fastest = rushed.min().map { Int(($0 / 60).rounded(.up)) }
             ?? max(1, Int((Double(travel.minutes) * 0.85).rounded()))
 
-        return DayPlan(classStart: classStart, seatTarget: seatTarget, leave: leave, ready: ready,
+        return DayPlan(classStart: classStart, arriveBy: arriveBy, leave: leave, ready: ready,
                        prepStart: prepStart, bufferMinutes: settings.seatBufferMinutes,
                        prep: prep, door: door, travel: travel, fastestTravelMinutes: min(fastest, travel.minutes))
     }
@@ -158,7 +165,7 @@ enum Planner {
         }
     }
 
-    /// Door-to-seat time from this place to this room:
+    /// Door-to-building time from this place to this room:
     /// 1. the most specific set of the student's trips with at least 3 records —
     ///    this room at a similar class time, then this room, then the same building;
     /// 2. otherwise the set with the most trips (even a single trip counts right away);
@@ -197,7 +204,7 @@ enum Planner {
 
         if let meters = distance(from: origins.first { $0.id == originID }, to: room) {
             let walk = Int((meters * detourFactor / walkingMetersPerMinute).rounded(.up))
-            return Estimate(minutes: walk + settings.insideMinutes, source: .map(meters: meters),
+            return Estimate(minutes: walk, source: .map(meters: meters),
                             scope: "", mode: settings.mode)
         }
         return Estimate(minutes: settings.initialTravelMinutes, source: .guess, scope: "", mode: settings.mode)

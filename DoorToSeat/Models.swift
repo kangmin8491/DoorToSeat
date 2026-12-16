@@ -74,7 +74,7 @@ enum PlanMode: String, Codable, CaseIterable, Identifiable {
 }
 
 struct PlanSettings: Codable, Hashable {
-    /// Minutes the student wants to be seated before class starts.
+    /// Minutes before class the student wants to reach the building (0 = when class starts).
     var seatBufferMinutes = 5
     /// First estimates, used until a segment has 3 valid records.
     var initialPrepMinutes = 30
@@ -196,7 +196,7 @@ struct CommuteSession: Identifiable, Codable, Hashable {
     var note: String = ""
     /// Leaving or arriving was detected by location rather than tapped.
     var autoDetected = false
-    /// Seated time is an estimate (arrival + inside minutes) until the student taps Seated.
+    /// Old versions estimated the seat time (arrival + a few minutes). Kept only to migrate old data.
     var autoSeated = false
     /// Walking measured by the iPhone between leaving and arriving.
     var steps: Int?
@@ -224,7 +224,7 @@ struct CommuteSession: Identifiable, Codable, Hashable {
         return meters / (end.timeIntervalSince(left) / 60)
     }
 
-    /// Door-to-seat time converted to normal pace (a rushed trip counts as a bit longer).
+    /// Door-to-building time converted to normal pace (a rushed trip counts as a bit longer).
     var normalizedTravelSeconds: Double? {
         travelSeconds.map { $0 * (effort ?? .normal).normalizingFactor }
     }
@@ -258,14 +258,17 @@ struct CommuteSession: Identifiable, Codable, Hashable {
     // Segment durations in seconds. nil when a mark is missing or out of order.
     var prepSeconds: Double? { Self.duration(prepStart, ready) }
     var doorSeconds: Double? { Self.duration(ready, leftHome) }
-    var travelSeconds: Double? { Self.duration(leftHome, seated) }
+    /// When the trip ended: reaching the building, or the seat time for a trip recorded by hand.
+    var arrival: Date? { entrance ?? seated }
+    /// Door-to-building time: leaving home until reaching the class building.
+    var travelSeconds: Double? { Self.duration(leftHome, arrival) }
     var entranceToSeatSeconds: Double? { Self.duration(entrance, seated) }
 
-    /// Minutes between the seat target and the actual seat time. Positive = later than the target.
+    /// Minutes between the arrival target and the actual arrival. Positive = later than the target.
     func minutesLate(bufferMinutes: Int) -> Double? {
-        guard let seated, let classStart else { return nil }
+        guard let arrival, let classStart else { return nil }
         let target = classStart.addingTimeInterval(-Double(bufferMinutes) * 60)
-        return seated.timeIntervalSince(target) / 60
+        return arrival.timeIntervalSince(target) / 60
     }
 
     private static func duration(_ from: Date?, _ to: Date?) -> Double? {

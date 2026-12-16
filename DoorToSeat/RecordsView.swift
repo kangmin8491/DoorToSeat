@@ -79,11 +79,11 @@ private struct RecordRow: View {
                 }
             }
             Text(route).font(.subheadline).foregroundStyle(.secondary)
-            Text("Getting ready \(Fmt.minutes(session.prepSeconds)) · Out the door \(Fmt.minutes(session.doorSeconds)) · Door to seat \(Fmt.minutes(session.travelSeconds))\(session.autoSeated ? " (seat time estimated)" : "")")
+            Text("Getting ready \(Fmt.minutes(session.prepSeconds)) · Out the door \(Fmt.minutes(session.doorSeconds)) · Door to building \(Fmt.minutes(session.travelSeconds))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            // The "no arrival" hint is done with once a seat time has been added.
-            if !session.note.isEmpty, !(session.note == AppStore.noArrivalNote && session.seated != nil) {
+            // The "no arrival" hint is done with once an arrival has been added.
+            if !session.note.isEmpty, !(session.note == AppStore.noArrivalNote && session.arrival != nil) {
                 Text(session.note).font(.caption).italic()
             }
         }
@@ -149,13 +149,13 @@ struct RecordEditView: View {
             Section("Durations") {
                 LabeledContent("Getting ready", value: Fmt.minutes(draft.prepSeconds))
                 LabeledContent("Ready → out the door", value: Fmt.minutes(draft.doorSeconds))
-                LabeledContent("Door to seat", value: Fmt.minutes(draft.travelSeconds))
+                LabeledContent("Door to building", value: Fmt.minutes(draft.travelSeconds))
                 LabeledContent("Entrance → seat", value: Fmt.minutes(draft.entranceToSeatSeconds))
                 if let planned = draft.plannedLeave {
                     LabeledContent("Recommended leave", value: Fmt.clock(planned))
                 }
                 if let late = draft.minutesLate(bufferMinutes: store.data.settings.seatBufferMinutes) {
-                    LabeledContent("Seated vs target",
+                    LabeledContent("Arrival vs target",
                                    value: late > 0.5 ? "\(Int(late.rounded())) min late" : "on time")
                 }
             }

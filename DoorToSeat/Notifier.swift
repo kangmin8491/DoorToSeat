@@ -28,7 +28,7 @@ enum Notifier {
         var requests: [UNNotificationRequest?] = []
         for e in entries {
             let plan = e.plan
-            let seat = Fmt.clock(plan.seatTarget)
+            let arrive = Fmt.clock(plan.arriveBy)
             let start = Fmt.clock(plan.classStart)
             if e.done.isDisjoint(with: [.prepStart, .ready, .leftHome]) {
                 requests.append(request("\(prefix)\(e.key).prep", at: plan.prepStart, now: now,
@@ -43,7 +43,7 @@ enum Notifier {
             if !e.done.contains(.leftHome) {
                 requests.append(request("\(prefix)\(e.key).leave", at: plan.leave, now: now,
                                         title: "Time to leave",
-                                        body: "Leave now to be seated in \(e.roomName) by \(seat). \(e.title) starts at \(start)."))
+                                        body: "Leave now to reach \(e.roomName) by \(arrive). \(e.title) starts at \(start)."))
             }
         }
         let scheduled = requests.compactMap { $0 }

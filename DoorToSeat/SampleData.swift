@@ -17,7 +17,7 @@ enum SampleData {
         let chemFri = Course(title: "Chemistry Lab", roomID: science.id, weekday: 6, startMinute: 13 * 60)
         let courses = [biologyMon, englishTue, biologyWed, englishThu, chemFri]
 
-        // Door-to-seat minutes by route, used in order. 52 = the day the bus was missed.
+        // Door-to-building minutes by route, used in order. 52 = the day the bus was missed.
         var routes: [String: [Int]] = [
             "dorm-science": [38, 41, 37, 52, 39, 36, 40, 38],
             "dorm-humanities": [24, 22, 26, 23, 25, 24],
@@ -43,7 +43,7 @@ enum SampleData {
 
             let classStart = Fmt.date(forMinute: course.startMinute, on: day)
             let leftHome = classStart.addingTimeInterval(Double(-5 - usual + n % 3 - 1) * 60)
-            let seated = leftHome.addingTimeInterval(Double(travel) * 60)
+            let arrived = leftHome.addingTimeInterval(Double(travel) * 60)
             let ready = leftHome.addingTimeInterval(-Double(doorMinutes[n % doorMinutes.count]) * 60)
             let prepStart = ready.addingTimeInterval(-Double(prepMinutes[n % prepMinutes.count]) * 60)
             var note = ""
@@ -53,8 +53,8 @@ enum SampleData {
             sessions.append(CommuteSession(
                 courseID: course.id, originID: origin.id, roomID: course.roomID, classStart: classStart,
                 prepStart: prepStart, ready: ready, leftHome: leftHome,
-                entrance: seated.addingTimeInterval(-Double(4 + n % 3) * 60),
-                seated: seated, note: note))
+                entrance: arrived,
+                seated: arrived.addingTimeInterval(Double(2 + n % 3) * 60), note: note))
             n += 1
         }
 

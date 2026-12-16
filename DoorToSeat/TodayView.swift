@@ -158,7 +158,7 @@ struct TodayView: View {
             case .prepStart: return ("Start getting ready", classLine)
             case .ready: return ("Be ready by \(Fmt.clock(plan.ready))", classLine)
             case .leftHome: return ("Leave by \(Fmt.clock(plan.leave))", classLine)
-            default: return ("Be seated by \(Fmt.clock(plan.seatTarget))", "On your way · \(room)")
+            default: return ("Be at the building by \(Fmt.clock(plan.arriveBy))", "On your way · \(room)")
             }
         }
         if now < plan.prepStart {
@@ -168,7 +168,7 @@ struct TodayView: View {
         } else if now < plan.leave {
             return ("Leave by \(Fmt.clock(plan.leave))", classLine)
         } else {
-            return ("You should be on your way", "Seat target \(Fmt.clock(plan.seatTarget)) · \(room)")
+            return ("You should be on your way", "At the building by \(Fmt.clock(plan.arriveBy)) · \(room)")
         }
     }
 
@@ -208,17 +208,17 @@ struct TodayView: View {
         let active = store.activeSession
         let auto = store.data.settings.autoTracking && auth.isAlways && !store.isSampleMode
         return Section {
-            if let active, let seated = active.seated, active.autoSeated {
+            if let active, let entrance = active.entrance, active.seated == nil {
                 status(icon: "building.2.fill", tint: .green,
-                       title: "Arrived \(active.entrance.map { Fmt.clock($0) } ?? "")",
-                       detail: "Seated about \(Fmt.clock(seated)) (estimated). Tap when you actually sit down.")
-                bigButton("I'm seated", icon: "chair", tint: .green) { message = store.record(.seated) }
+                       title: "At the building \(Fmt.clock(entrance))",
+                       detail: "\(store.roomName(active.roomID)). Trip recorded. Tap Seated only if you also want the seat time.")
+                bigButton("I'm seated (optional)", icon: "chair", tint: .green) { message = store.record(.seated) }
             } else if let active, let left = active.leftHome {
                 let advice = plan.advice(leavingAt: left)
                 status(icon: advice.symbol, tint: adviceTint(advice),
                        title: "On your way · left \(Fmt.clock(left))\(active.autoDetected ? " (auto)" : "")",
-                       detail: advice.message + (auto ? " Arrival is recorded at the building." : " Tap when you sit down."))
-                bigButton("I'm seated", icon: "chair", tint: .green) { message = store.record(.seated) }
+                       detail: advice.message + (auto ? " Arrival is recorded at the building." : " Tap when you get there."))
+                bigButton(auto ? "I'm here (by hand)" : "I'm here", icon: "building.2", tint: .green) { message = store.record(.seated) }
             } else if Date() > plan.leave {
                 let advice = plan.advice(leavingAt: .now)
                 status(icon: advice.symbol, tint: adviceTint(advice),
@@ -230,7 +230,7 @@ struct TodayView: View {
                 status(icon: auto ? "location.fill" : "hand.tap", tint: auto ? .blue : .orange,
                        title: auto ? "Automatic tracking is on" : "Tap when you leave",
                        detail: auto ? "Just leave at \(Fmt.clock(plan.leave)). Leaving home is recorded by itself."
-                                    : "Leave at \(Fmt.clock(plan.leave)), then tap Seated in class.")
+                                    : "Leave at \(Fmt.clock(plan.leave)), then tap when you reach the building.")
                 bigButton(auto ? "Leaving now (by hand)" : "Leave home now", icon: "door.left.hand.open",
                           tint: auto ? .gray : .accentColor) { message = store.record(.leftHome) }
             }
@@ -281,7 +281,7 @@ struct TodayView: View {
                     Text(room.displayName).tag(Optional(room.id))
                 }
             }
-            bigButton("I'm seated", icon: "chair", tint: .green) { message = store.record(.seated) }
+            bigButton("I'm here", icon: "building.2", tint: .green) { message = store.record(.seated) }
             Button("Not a trip to class — discard", role: .destructive) { store.discardActive() }
         } footer: {
             Text("Trips without a class still teach DoorToSeat how long your route takes.")
@@ -323,10 +323,10 @@ struct TodayView: View {
             row("Ready", plan.ready, plan,
                 detail: "Ready → out the door ~\(plan.door.minutes) min · \(plan.door.basis)")
             row("Leave \(origin)", plan.leave, plan,
-                detail: "Door to seat ~\(plan.travel.minutes) min · \(plan.travel.basis) · hurrying ~\(plan.fastestTravelMinutes) min",
+                detail: "Door to building ~\(plan.travel.minutes) min · \(plan.travel.basis) · hurrying ~\(plan.fastestTravelMinutes) min",
                 highlight: true)
-            row("Seated", plan.seatTarget, plan,
-                detail: "\(plan.bufferMinutes) min before class")
+            row("At the building", plan.arriveBy, plan,
+                detail: plan.bufferMinutes == 0 ? "When class starts" : "\(plan.bufferMinutes) min before class")
             row(commute.title, plan.classStart, plan,
                 detail: store.roomName(commute.roomID))
         } header: {
@@ -374,7 +374,7 @@ struct TodayView: View {
             }
             .buttonStyle(.bordered)
             .tint(isNext ? Color.accentColor : Color.gray)
-            .disabled(recorded != nil && !(step == .seated && (active?.autoSeated ?? false)))
+            .disabled(recorded != nil)
         }
         if let active, !active.isEmpty {
             HStack {

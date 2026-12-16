@@ -117,7 +117,7 @@ struct PracticeRunView: View {
         VStack(spacing: 16) {
             Spacer()
             Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green)
-            Text("Door to seat: \(Fmt.minutes(run.travelSeconds))")
+            Text("Trip: \(Fmt.minutes(run.travelSeconds))")
                 .font(.title.bold())
             if let inside = run.entranceToSeatSeconds {
                 Text("Entrance to seat: \(Fmt.minutes(inside))").foregroundStyle(.secondary)
