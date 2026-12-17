@@ -39,6 +39,42 @@ nonisolated enum Walking {
         return seconds / 60
     }
 
+    /// When the walk out of home began, for a region exit reported at `exit`: the start of the
+    /// last walking stretch in the 15 minutes before it. Short stops (up to 2 minutes, a red
+    /// light or the elevator) stay part of the walk; waiting at a bus stop afterwards does not
+    /// move the start. nil if the motion history has no walking there.
+    static func departureStart(before exit: Date) async -> Date? {
+        guard CMMotionActivityManager.isActivityAvailable() else { return nil }
+        let from = exit.addingTimeInterval(-15 * 60)
+        let activities: [CMMotionActivity]? = await withCheckedContinuation { continuation in
+            activity.queryActivityStarting(from: from, to: exit, to: OperationQueue()) { list, error in
+                continuation.resume(returning: error == nil ? list : nil)
+            }
+        }
+        guard let activities, !activities.isEmpty else { return nil }
+        let sorted = activities.sorted { $0.startDate < $1.startDate }
+        // Each activity lasts until the next one starts.
+        let spans: [(start: Date, end: Date, moving: Bool)] = sorted.enumerated().map { i, a in
+            let end = i + 1 < sorted.count ? sorted[i + 1].startDate : exit
+            return (max(a.startDate, from), min(end, exit), (a.walking || a.running) && a.confidence != .low)
+        }
+        guard let last = spans.lastIndex(where: { $0.moving && $0.end.timeIntervalSince($0.start) >= 20 }) else {
+            return nil
+        }
+        var start = spans[last].start
+        var i = last - 1
+        while i >= 0 {
+            let span = spans[i]
+            if span.moving {
+                start = span.start
+            } else if span.end.timeIntervalSince(span.start) > 120 {
+                break
+            }
+            i -= 1
+        }
+        return start
+    }
+
     /// Steps and meters walked between two times, or nil if not available.
     /// The first call asks for Motion & Fitness permission.
     static func query(from start: Date, to end: Date) async -> (steps: Int, meters: Double)? {

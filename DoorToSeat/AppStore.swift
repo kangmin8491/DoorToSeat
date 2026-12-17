@@ -573,14 +573,30 @@ final class AppStore {
             result["o|\(origin.id.uuidString)|\(tag(lat, lon))"] =
                 (CLLocationCoordinate2D(latitude: lat, longitude: lon), LocationMonitor.radius)
         }
+        let homes = real.origins.compactMap { o -> CLLocation? in
+            guard let lat = o.latitude, let lon = o.longitude else { return nil }
+            return CLLocation(latitude: lat, longitude: lon)
+        }
         var seen = Set<String>()
         for room in real.rooms {
             guard let lat = room.latitude, let lon = room.longitude,
                   seen.insert(AppStore.buildingKey(room)).inserted else { continue }
-            result["b|\(room.id.uuidString)|\(tag(lat, lon))|r\(Int(LocationMonitor.buildingRadius))"] =
-                (CLLocationCoordinate2D(latitude: lat, longitude: lon), LocationMonitor.buildingRadius)
+            let radius = AppStore.buildingRadius(at: CLLocation(latitude: lat, longitude: lon), homes: homes)
+            result["b|\(room.id.uuidString)|\(tag(lat, lon))|r\(Int(radius))"] =
+                (CLLocationCoordinate2D(latitude: lat, longitude: lon), radius)
         }
         return result
+    }
+
+    /// A building's region shrinks when it would overlap a place you leave from, so leaving
+    /// home is not mistaken for arriving (a class building a few minutes' walk from home).
+    /// 150 m normally, never below 60 m; the GPS arrival check (60 m) still applies.
+    static func buildingRadius(at building: CLLocation, homes: [CLLocation]) -> Double {
+        guard let nearest = homes.map({ $0.distance(from: building) }).min() else {
+            return LocationMonitor.buildingRadius
+        }
+        let room = nearest - LocationMonitor.radius - 20
+        return min(LocationMonitor.buildingRadius, max(60, (room / 10).rounded(.down) * 10))
     }
 
     /// Minutes it takes to walk across the region edge (the event fires at the edge, not the door).
@@ -638,7 +654,17 @@ final class AppStore {
         guard real.settings.autoTracking else { return }
         finishStaleTrips(now: date)
         switch (parts[0], inside) {
-        case ("o", false): leftOrigin(id, at: date.addingTimeInterval(-edgeMinutes * 60))
+        case ("o", false):
+            leftOrigin(id, at: date.addingTimeInterval(-edgeMinutes * 60))
+            // iOS reports leaving a region late, and a bus stop inside home's region delays it
+            // further. When the iPhone's motion history shows when the walk out began, use that.
+            if let sessionID = activeSession?.id {
+                Task {
+                    if let start = await Walking.departureStart(before: date) {
+                        refineDeparture(sessionID, to: start, exit: date)
+                    }
+                }
+            }
         case ("o", true): returnedHome(id, at: date)
         case ("b", true):
             // iOS reports entering a building region late: on Dec 14 the event came at 1:56:36
@@ -680,6 +706,20 @@ final class AppStore {
             TripTracker.shared.startIfNeeded()
             arriveIfAlreadyNear(originID: originID, leftAt: time)
         }
+    }
+
+    /// Moves an automatically recorded departure back to when the walk out began.
+    private func refineDeparture(_ sessionID: UUID, to start: Date, exit: Date) {
+        var moved = false
+        updateReal { d in
+            guard let i = d.sessions.firstIndex(where: { $0.id == sessionID }), d.sessions[i].autoDetected,
+                  let left = d.sessions[i].leftHome, start < left, exit.timeIntervalSince(start) <= 15 * 60
+            else { return }
+            if let arrival = d.sessions[i].arrival, arrival <= start { return }
+            d.sessions[i].leftHome = start
+            moved = true
+        }
+        if moved { log("Departure moved to \(Fmt.clock(start)) (walk started)") }
     }
 
     /// A class building close to home can have its region overlap home's, so its "entered"
