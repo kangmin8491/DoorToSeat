@@ -119,7 +119,12 @@ struct SettingsView: View {
             if store.data.settings.wakeAlarm {
                 LabeledContent("Next alarm", value: WakeAlarm.shared.nextAlarm.map { "\(Fmt.day($0)) \(Fmt.clock($0))" } ?? "None scheduled")
                 Button(alarmTestSet ? "Test alarm set — rings in about 1 minute" : "Test alarm in 1 minute") {
-                    Task { alarmTestSet = await WakeAlarm.shared.scheduleTest() }
+                    Task {
+                        alarmTestSet = await WakeAlarm.shared.scheduleTest()
+                        // The test rings in a minute; after that it can be tried again.
+                        try? await Task.sleep(for: .seconds(65))
+                        alarmTestSet = false
+                    }
                 }
                 .disabled(alarmTestSet)
             }
